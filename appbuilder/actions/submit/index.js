@@ -51,6 +51,18 @@ function looksAutomated(input) {
   return '';
 }
 
+/**
+ * Labels of the form's own fields that Salesforce rejected with a 400. Only
+ * labels from the published definition are returned; Salesforce's messages,
+ * error codes, and any other field names stay in the logs.
+ */
+function invalidFieldLabels(error, definition) {
+  if (error.status !== 400 || !Array.isArray(error.details)) return [];
+  const labels = new Map(definition.fields.map((f) => [f.name, f.label]));
+  const rejected = error.details.flatMap((d) => (Array.isArray(d?.fields) ? d.fields : []));
+  return [...new Set(rejected.filter((name) => labels.has(name)).map((name) => labels.get(name)))];
+}
+
 async function main(params, deps = {}) {
   const logger = createLogger('submit', params.LOG_LEVEL || 'info');
 
@@ -142,6 +154,13 @@ async function main(params, deps = {}) {
     });
   } catch (error) {
     logger.error(`Salesforce create failed (${error.status || 500}): ${error.message} ${JSON.stringify(error.details || '')}`);
+    const invalid = invalidFieldLabels(error, definition);
+    if (invalid.length) {
+      return jsonResponse(400, {
+        status: 'failure',
+        message: `Salesforce did not accept: ${invalid.join(', ')}. Check ${invalid.length > 1 ? 'these values' : 'this value'} and try again.`,
+      });
+    }
     return jsonResponse(502, {
       status: 'failure',
       message: 'Salesforce could not save this submission. Please try again later.',

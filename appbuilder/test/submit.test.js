@@ -254,6 +254,25 @@ describe('POST /submit', () => {
     assert.doesNotMatch(JSON.stringify(res.body), /secret internals/);
   });
 
+  it('names the form fields Salesforce rejected, without its messages', async () => {
+    const res = await main(request(validBody()), {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      createRecord: async () => {
+        const e = new Error('Invalid id: 12');
+        e.status = 400;
+        e.details = [
+          { message: 'Invalid id: 12', errorCode: 'MALFORMED_ID', fields: ['Company'] },
+          { message: 'internal', errorCode: 'X', fields: ['Secret__c'] },
+        ];
+        throw e;
+      },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.message, 'Salesforce did not accept: Company. Check this value and try again.');
+    assert.doesNotMatch(JSON.stringify(res.body), /MALFORMED_ID|Invalid id|Secret__c/);
+  });
+
   it('fails closed when ALLOWED_FORM_ORIGINS is not set', async () => {
     const res = await main({ ...request(validBody()), ALLOWED_FORM_ORIGINS: '' }, {});
     assert.equal(res.statusCode, 500);
