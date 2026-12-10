@@ -11,11 +11,23 @@ const crypto = require('crypto');
 const memory = new Map();
 let statePromise = null;
 
+/**
+ * Client IP from X-Forwarded-For, counted from the right. Entries on the left
+ * are client-supplied and spoofable; the I/O Runtime gateway appends the real
+ * client IP followed by its own proxy hops (CloudFront edge, internal LB).
+ * TRUSTED_PROXY_HOPS is how many of those trailing hops to skip.
+ */
 function clientIp(params) {
   // eslint-disable-next-line no-underscore-dangle
   const headers = params.__ow_headers || {};
-  const forwarded = String(headers['x-forwarded-for'] || headers['x-real-ip'] || '');
-  return forwarded.split(',')[0].trim() || 'unknown';
+  const hops = Number.isInteger(Number(params.TRUSTED_PROXY_HOPS))
+    ? Math.max(0, Number(params.TRUSTED_PROXY_HOPS)) : 2;
+  const chain = String(headers['x-forwarded-for'] || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!chain.length) return 'unknown';
+  return chain[Math.max(0, chain.length - 1 - hops)];
 }
 
 function clientKey(params) {

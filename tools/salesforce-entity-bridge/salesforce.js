@@ -9,9 +9,23 @@ function trimSlash(url) {
   return String(url || '').replace(/\/+$/, '');
 }
 
+/** The author's IMS token is sent to this URL, so only Adobe I/O Runtime hosts are allowed. */
+function assertRuntimeUrl(root) {
+  let url;
+  try {
+    url = new URL(root);
+  } catch {
+    throw new Error('The App Builder URL in Settings is not a valid URL.');
+  }
+  if (url.protocol !== 'https:' || !/\.(adobeioruntime\.net|adobeio-static\.net)$/.test(url.hostname)) {
+    throw new Error('The App Builder URL must be an https://….adobeioruntime.net or ….adobeio-static.net address.');
+  }
+}
+
 function actionUrl(base, name) {
   const root = trimSlash(base);
   if (!root) throw new Error('Set the App Builder URL in Settings.');
+  assertRuntimeUrl(root);
   // Accept either the package base or a full action URL.
   if (/\/(entities|describe|submit)\/?$/.test(root)) {
     return root.replace(/\/(entities|describe|submit)\/?$/, `/${name}`);

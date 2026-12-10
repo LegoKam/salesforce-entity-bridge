@@ -313,6 +313,17 @@ describe('Cloudflare Turnstile', () => {
   });
 });
 
+describe('client IP for rate limiting', () => {
+  it('ignores spoofed X-Forwarded-For entries prepended by the client', () => {
+    const ip = (xff, extra = {}) => rateLimit.clientIp({ __ow_headers: { 'x-forwarded-for': xff }, ...extra });
+    assert.equal(ip('49.47.219.1,130.176.184.114,10.156.68.32'), '49.47.219.1');
+    assert.equal(ip('1.2.3.4,9.9.9.9,49.47.219.1,130.176.184.114,10.156.68.32'), '49.47.219.1');
+    assert.equal(ip('49.47.219.1'), '49.47.219.1');
+    assert.equal(ip('a,b,c', { TRUSTED_PROXY_HOPS: '0' }), 'c');
+    assert.equal(rateLimit.clientIp({ __ow_headers: {} }), 'unknown');
+  });
+});
+
 describe('IMS org allowlist for authoring actions', () => {
   it('requires x-gw-ims-org-id to be allowlisted and fails closed', () => {
     const headers = { 'x-gw-ims-org-id': 'ABC@AdobeOrg' };

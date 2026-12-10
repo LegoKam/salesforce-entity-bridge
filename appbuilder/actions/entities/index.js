@@ -60,7 +60,7 @@ async function main(params) {
     });
   } catch (error) {
     logger.error(`${error.message} (${error.status || 500}) ${JSON.stringify(error.details || '')}`);
-    return jsonResponse(error.status || 502, {
+    return jsonResponse(502, {
       status: 'failure',
       message: 'Salesforce request failed',
     });
