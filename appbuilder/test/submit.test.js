@@ -238,7 +238,7 @@ describe('Cloudflare Turnstile', () => {
   function siteverify(result, calls = []) {
     return async (url, init) => {
       calls.push({ url, body: new URLSearchParams(init.body) });
-      return { json: async () => result };
+      return { ok: true, json: async () => result };
     };
   }
 
@@ -248,28 +248,35 @@ describe('Cloudflare Turnstile', () => {
       secret: 'sec',
       token: 'tok',
       remoteIp: '203.0.113.7',
+      expectedAction: 'sf-form',
       expectedHostname: 'main--site--org.aem.live',
-      fetchImpl: siteverify({ success: true, hostname: 'main--site--org.aem.live' }, calls),
+      fetchImpl: siteverify({ success: true, action: 'sf-form', hostname: 'main--site--org.aem.live' }, calls),
     });
     assert.deepEqual(ok, { success: true });
     assert.equal(calls[0].body.get('secret'), 'sec');
     assert.equal(calls[0].body.get('response'), 'tok');
     assert.equal(calls[0].body.get('remoteip'), '203.0.113.7');
 
+    const expect = { secret: 'sec', token: 'tok', expectedAction: 'sf-form', expectedHostname: 'main--site--org.aem.live' };
     const wrongHost = await verifyTurnstile({
-      secret: 'sec',
-      token: 'tok',
-      expectedHostname: 'main--site--org.aem.live',
-      fetchImpl: siteverify({ success: true, hostname: 'evil.com' }),
+      ...expect, fetchImpl: siteverify({ success: true, action: 'sf-form', hostname: 'evil.com' }),
     });
     assert.equal(wrongHost.success, false);
+    const wrongAction = await verifyTurnstile({
+      ...expect, fetchImpl: siteverify({ success: true, action: 'login', hostname: 'main--site--org.aem.live' }),
+    });
+    assert.equal(wrongAction.success, false);
+    const httpError = await verifyTurnstile({
+      ...expect, fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({ success: true }) }),
+    });
+    assert.equal(httpError.success, false);
 
     const rejected = await verifyTurnstile({
-      secret: 'sec', token: 'tok', fetchImpl: siteverify({ success: false, 'error-codes': ['timeout-or-duplicate'] }),
+      ...expect, fetchImpl: siteverify({ success: false, 'error-codes': ['timeout-or-duplicate'] }),
     });
     assert.deepEqual(rejected, { success: false, reason: 'timeout-or-duplicate' });
 
-    const missing = await verifyTurnstile({ secret: 'sec', token: '', fetchImpl: assert.fail });
+    const missing = await verifyTurnstile({ ...expect, token: '', fetchImpl: assert.fail });
     assert.equal(missing.success, false);
   });
 

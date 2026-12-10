@@ -21,7 +21,7 @@
 const { createRecord, missingConfig } = require('../shared/salesforce');
 const { createLogger } = require('../shared/logger');
 const rateLimit = require('../shared/rate-limit');
-const { verifyTurnstile } = require('../shared/turnstile');
+const { verifyTurnstile, TURNSTILE_ACTION } = require('../shared/turnstile');
 const {
   buildRecord,
   definitionUrl,
@@ -102,6 +102,7 @@ async function main(params, deps = {}) {
       secret: turnstileSecret,
       token: input.turnstileToken,
       remoteIp: rateLimit.clientIp(params),
+      expectedAction: TURNSTILE_ACTION,
       expectedHostname: new URL(url).hostname,
     });
     if (!check.success) {

@@ -6,19 +6,24 @@
 const fetch = require('node-fetch');
 
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+const TIMEOUT_MS = 10000;
 
 /**
  * Verify a widget token. Tokens are single use and expire after 300 seconds.
- * When `expectedHostname` is set, the token must have been issued on that host.
+ * The token must have been issued for `expectedAction` on `expectedHostname`.
  * @returns {Promise<{ success: boolean, reason?: string }>}
  */
 async function verifyTurnstile({
   secret,
   token,
   remoteIp,
+  expectedAction,
   expectedHostname,
   fetchImpl = fetch,
 }) {
+  if (!secret || !expectedAction || !expectedHostname) {
+    return { success: false, reason: 'not-configured' };
+  }
   if (!token || typeof token !== 'string' || token.length > 2048) {
     return { success: false, reason: 'missing-token' };
   }
@@ -32,7 +37,9 @@ async function verifyTurnstile({
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (!resp.ok) throw new Error(`siteverify ${resp.status}`);
     data = await resp.json();
   } catch (error) {
     return { success: false, reason: `siteverify-unavailable: ${error.message}` };
@@ -41,10 +48,13 @@ async function verifyTurnstile({
   if (!data?.success) {
     return { success: false, reason: (data?.['error-codes'] || ['rejected']).join(',') };
   }
-  if (expectedHostname && data.hostname && data.hostname !== expectedHostname) {
+  if (data.action !== expectedAction) {
+    return { success: false, reason: `action-mismatch: ${data.action}` };
+  }
+  if (data.hostname !== expectedHostname) {
     return { success: false, reason: `hostname-mismatch: ${data.hostname}` };
   }
   return { success: true };
 }
 
-module.exports = { verifyTurnstile, SITEVERIFY_URL };
+module.exports = { verifyTurnstile, SITEVERIFY_URL, TURNSTILE_ACTION: 'sf-form' };
