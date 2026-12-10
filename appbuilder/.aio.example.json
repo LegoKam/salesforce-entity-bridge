@@ -1,11 +1,11 @@
 {
   "project": {
-    "name": "SfEntityBridge",
+    "name": "YOUR_PROJECT",
     "title": "Salesforce Entity Bridge",
     "workspace": {
       "name": "Production",
-      "action_url": "https://31876-sfentitybridge.adobeioruntime.net",
-      "app_url": "https://31876-sfentitybridge.adobeio-static.net"
+      "action_url": "https://YOUR_NAMESPACE.adobeioruntime.net",
+      "app_url": "https://YOUR_NAMESPACE.adobeio-static.net"
     }
   }
 }

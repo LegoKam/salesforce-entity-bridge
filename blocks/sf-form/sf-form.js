@@ -9,7 +9,10 @@
  *     "fields": [{ "name", "label", "type", "required", "options" }]
  *   }
  *
- * Legacy table rows are still supported:
+ * Submissions are checked server-side against the JSON definition published
+ * on this page, so forms render and submit only from a published page.
+ *
+ * Legacy table rows still render, but cannot submit:
  *   entity | Lead
  *   title  | Lead form
  *   submit | https://…/submit
@@ -61,7 +64,9 @@ function parseJsonDefinition(block) {
 
 function parseLegacyRows(block) {
   const rows = [...block.children].map((row) => [...row.children].map(textOf));
-  const meta = { entity: '', title: '', submitUrl: '', submitLabel: 'Submit' };
+  const meta = {
+    entity: '', title: '', submitUrl: '', submitLabel: 'Submit',
+  };
   const fields = [];
 
   rows.forEach((cols) => {
@@ -152,7 +157,22 @@ function setStatus(el, type, message) {
   el.textContent = message;
 }
 
+function honeypot() {
+  const wrap = document.createElement('div');
+  wrap.className = 'sf-form-hp';
+  wrap.setAttribute('aria-hidden', 'true');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.name = '_sf_hp';
+  input.tabIndex = -1;
+  input.autocomplete = 'off';
+  wrap.append(input);
+  return { wrap, input };
+}
+
 export default function decorate(block) {
+  const formIndex = [...document.querySelectorAll('div.sf-form')].indexOf(block);
+  const renderedAt = Date.now();
   const def = parseBlock(block);
   if (!def.entity || !def.fields.length) {
     block.innerHTML = '<p class="sf-form-error">This Salesforce form is missing an entity or fields.</p>';
@@ -170,11 +190,8 @@ export default function decorate(block) {
     form.append(heading);
   }
 
-  const entityInput = document.createElement('input');
-  entityInput.type = 'hidden';
-  entityInput.name = '_entity';
-  entityInput.value = def.entity;
-  form.append(entityInput);
+  const trap = honeypot();
+  form.append(trap.wrap);
 
   const grid = document.createElement('div');
   grid.className = 'sf-form-grid';
@@ -232,15 +249,17 @@ export default function decorate(block) {
     }
     if (!form.reportValidity()) return;
 
+    const fieldNames = new Set(def.fields.map((f) => f.name));
     const values = {};
     form.querySelectorAll('[name]').forEach((control) => {
-      if (control.name === '_entity') return;
-      values[control.name] = readValue(control);
+      if (fieldNames.has(control.name)) values[control.name] = readValue(control);
     });
     const payload = {
+      form: { url: `${window.location.origin}${window.location.pathname}`, index: Math.max(formIndex, 0) },
       entity: def.entity,
       fields: values,
-      ...values,
+      _sf_hp: trap.input.value,
+      _sf_ts: renderedAt,
     };
 
     submit.disabled = true;

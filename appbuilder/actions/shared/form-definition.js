@@ -1,0 +1,187 @@
+/*
+ * Server-side allowlist for /submit.
+ *
+ * The published `sf-form` block is the source of truth: the action fetches the
+ * page's `.plain.html` from an allowlisted Edge Delivery origin, reads the
+ * block's JSON definition, and accepts only that entity and those fields.
+ * Visitors cannot widen it without publish rights on the site.
+ */
+
+const fetch = require('node-fetch');
+
+/** Never writable from a public form, even if an author lists them. */
+const DENIED_FIELDS = new Set([
+  'Id',
+  'OwnerId',
+  'RecordTypeId',
+  'CreatedById',
+  'CreatedDate',
+  'LastModifiedById',
+  'LastModifiedDate',
+  'SystemModstamp',
+  'IsDeleted',
+  'MasterRecordId',
+  'ConnectionReceivedId',
+  'ConnectionSentId',
+]);
+
+const MAX_VALUE_LENGTH = 32768;
+const CACHE_TTL_MS = 60 * 1000;
+const cache = new Map();
+
+function originMatchers(value) {
+  return String(value || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+    .map((pattern) => {
+      const escaped = pattern
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        // `*` stands for one branch name: lowercase words joined by single dashes.
+        .replace(/\*/g, '[a-z0-9]+(?:-[a-z0-9]+)*');
+      return new RegExp(`^${escaped}$`);
+    });
+}
+
+/**
+ * Map the submitting page URL to its `.plain.html` definition URL, or null if
+ * the origin is not allowlisted or the path is unusual.
+ */
+function definitionUrl(formUrl, allowedOrigins) {
+  let url;
+  try {
+    url = new URL(String(formUrl || ''));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (!originMatchers(allowedOrigins).some((re) => re.test(url.origin))) return null;
+
+  let path = url.pathname.replace(/\.html$/, '');
+  if (path.endsWith('/')) path = `${path}index`;
+  if (!/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/i.test(path)) return null;
+  return `${url.origin}${path}.plain.html`;
+}
+
+function decodeEntities(text) {
+  return String(text)
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Parse every `sf-form` block on a page, in document order. Blocks without a
+ * readable JSON definition are kept as null so indices match the live DOM.
+ */
+function extractFormDefinitions(html) {
+  const chunks = String(html || '').split(/<div class="sf-form(?:\s[^"]*)?">/).slice(1);
+  return chunks.map((chunk) => {
+    const match = chunk.match(/<code[^>]*>([\s\S]*?)<\/code>/);
+    if (!match) return null;
+    try {
+      const def = JSON.parse(decodeEntities(match[1]));
+      if (!def || typeof def.entity !== 'string' || !Array.isArray(def.fields)) return null;
+      const entity = def.entity.replace(/[^a-zA-Z0-9_]/g, '');
+      const fields = def.fields
+        .filter((f) => f && typeof f.name === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(f.name))
+        .filter((f) => !DENIED_FIELDS.has(f.name))
+        .map((f) => ({
+          name: f.name,
+          label: String(f.label || f.name),
+          type: String(f.type || 'text').toLowerCase(),
+          required: !!f.required,
+          options: (Array.isArray(f.options) ? f.options : [])
+            .map((o) => String(typeof o === 'string' ? o : o?.value ?? ''))
+            .filter(Boolean),
+        }));
+      return entity ? { entity, fields } : null;
+    } catch {
+      return null;
+    }
+  });
+}
+
+async function loadFormDefinitions(url, { fetchImpl = fetch } = {}) {
+  const cached = cache.get(url);
+  if (cached && cached.expires > Date.now()) return cached.definitions;
+
+  const resp = await fetchImpl(url, { headers: { Accept: 'text/html' } });
+  if (!resp.ok) {
+    const error = new Error(`Form definition not found (${resp.status})`);
+    error.status = 404;
+    throw error;
+  }
+  const definitions = extractFormDefinitions(await resp.text());
+  cache.set(url, { definitions, expires: Date.now() + CACHE_TTL_MS });
+  return definitions;
+}
+
+function isEmpty(value) {
+  return value === undefined || value === null || value === '' || value === false;
+}
+
+/**
+ * Build the Salesforce record from submitted values using only the fields in
+ * the definition. Returns `{ record, errors, ignored }`.
+ */
+function buildRecord(definition, submitted) {
+  const source = submitted && typeof submitted === 'object' && !Array.isArray(submitted)
+    ? submitted : {};
+  const allowed = new Map(definition.fields.map((f) => [f.name, f]));
+  const ignored = Object.keys(source).filter((key) => !allowed.has(key));
+  const record = {};
+  const errors = [];
+
+  definition.fields.forEach((field) => {
+    let value = source[field.name];
+    if (value !== undefined && value !== null && typeof value === 'object') {
+      errors.push(`${field.label} has an invalid value`);
+      return;
+    }
+
+    if (field.type === 'checkbox') {
+      value = value === true || value === 'true' || value === 'on';
+    } else if (value !== undefined && value !== null) {
+      value = String(value).trim();
+      if (value.length > MAX_VALUE_LENGTH) {
+        errors.push(`${field.label} is too long`);
+        return;
+      }
+    }
+
+    if (isEmpty(value)) {
+      if (field.required && field.type !== 'checkbox') errors.push(`${field.label} is required`);
+      if (field.type === 'checkbox') record[field.name] = false;
+      return;
+    }
+
+    if (field.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      errors.push(`${field.label} must be a valid email address`);
+      return;
+    }
+    if ((field.type === 'select' || field.type === 'select-multiple') && field.options.length) {
+      const picked = field.type === 'select-multiple' ? value.split(';') : [value];
+      if (!picked.every((v) => field.options.includes(v))) {
+        errors.push(`${field.label} has an unsupported value`);
+        return;
+      }
+    }
+    record[field.name] = value;
+  });
+
+  return { record, errors, ignored };
+}
+
+module.exports = {
+  DENIED_FIELDS,
+  definitionUrl,
+  extractFormDefinitions,
+  loadFormDefinitions,
+  buildRecord,
+  _clearCache: () => cache.clear(),
+};

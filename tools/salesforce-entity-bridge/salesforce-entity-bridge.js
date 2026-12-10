@@ -1,10 +1,8 @@
 // eslint-disable-next-line import/no-unresolved
 import DA_SDK from 'https://da.live/nx/utils/sdk.js';
 import {
-  KEYS,
   isConfigured,
   loadSettings,
-  normaliseInstanceUrl,
   saveSettings,
 } from './secrets.js';
 import {
@@ -52,20 +50,12 @@ function setStatus(node, message = '', type = 'info') {
     if (e.data?.token) token = e.data.token;
   });
 
+  const withAuth = (settings) => ({ ...settings, token });
+
   const state = {
     settings: {
-      instanceUrl: '',
-      clientId: '',
-      clientSecret: '',
-      oauthAuthorizeUrl: 'https://login.salesforce.com/services/oauth2/authorize',
-      tokenUrl: '',
-      refreshToken: '',
-      scope: 'api chatter_api full id openid refresh_token visualforce web',
-      callbackUrl: '',
-      oauthState: '',
-      apiVersion: 'v59.0',
-      objectName: '',
       appBuilderUrl: '',
+      imsOrgId: '',
     },
     entities: [],
     entityFilter: '',
@@ -125,7 +115,7 @@ function setStatus(node, message = '', type = 'info') {
     notice.hidden = configured || state.loadFailed;
     notice.textContent = configured
       ? ''
-      : 'Salesforce is not configured yet. Open Settings to add connection details and the App Builder URL.';
+      : 'Salesforce is not configured yet. Open Settings to add the App Builder URL and IMS org ID.';
     loadEntitiesBtn.disabled = !configured;
     buildBtn.disabled = !configured || !state.selectedEntity || state.selected.size === 0;
   }
@@ -280,7 +270,7 @@ function setStatus(node, message = '', type = 'info') {
     setStatus(status, `Loading ${entity.label} fields…`);
     try {
       const described = await describeEntity(
-        state.settings,
+        withAuth(state.settings),
         entity.name,
         { signal: state.controller.signal },
       );
@@ -321,7 +311,10 @@ function setStatus(node, message = '', type = 'info') {
     loadEntitiesBtn.textContent = 'Loading…';
     setStatus(status, 'Fetching Salesforce entities…');
     try {
-      state.entities = await listEntities(state.settings, { signal: state.controller.signal });
+      state.entities = await listEntities(
+        withAuth(state.settings),
+        { signal: state.controller.signal },
+      );
       renderEntities();
       setStatus(
         status,
@@ -499,65 +492,11 @@ function setStatus(node, message = '', type = 'info') {
 
   /* ---------- Settings view ---------- */
 
-  const instanceInput = el('input', {
+  const imsOrgInput = el('input', {
     type: 'text',
     autocomplete: 'off',
     spellcheck: 'false',
-    placeholder: 'myorg.my.salesforce.com',
-  });
-  const clientIdInput = el('input', {
-    type: 'text',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    class: 'secret-mask',
-  });
-  const clientSecretInput = el('input', {
-    type: 'password',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const authorizeInput = el('input', {
-    type: 'url',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const tokenUrlInput = el('input', {
-    type: 'url',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const refreshInput = el('input', {
-    type: 'password',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const scopeInput = el('input', {
-    type: 'text',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const callbackInput = el('input', {
-    type: 'url',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const oauthStateInput = el('input', {
-    type: 'text',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    class: 'secret-mask',
-  });
-  const apiVersionInput = el('input', {
-    type: 'text',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    placeholder: 'v59.0',
-  });
-  const objectNameInput = el('input', {
-    type: 'text',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    placeholder: 'salesforce_car_licence_details__c',
+    placeholder: 'XXXXXXXXXXXXXXXXXXXXXXXX@AdobeOrg',
   });
   const appBuilderInput = el('input', {
     type: 'url',
@@ -571,46 +510,21 @@ function setStatus(node, message = '', type = 'info') {
 
   function fillForm() {
     const { settings } = state;
-    instanceInput.value = settings.instanceUrl;
-    clientIdInput.value = '';
-    clientIdInput.placeholder = settings.clientId ? 'Saved. Leave blank to keep it.' : 'Connected App consumer key';
-    clientSecretInput.value = '';
-    clientSecretInput.placeholder = settings.clientSecret ? 'Saved. Leave blank to keep it.' : 'Connected App consumer secret';
-    authorizeInput.value = settings.oauthAuthorizeUrl;
-    tokenUrlInput.value = settings.tokenUrl;
-    refreshInput.value = '';
-    refreshInput.placeholder = settings.refreshToken ? 'Saved. Leave blank to keep it.' : 'OAuth refresh token';
-    scopeInput.value = settings.scope;
-    callbackInput.value = settings.callbackUrl || '';
-    oauthStateInput.value = '';
-    oauthStateInput.placeholder = settings.oauthState ? 'Saved. Leave blank to keep it.' : 'OAuth state';
-    apiVersionInput.value = settings.apiVersion || 'v59.0';
-    objectNameInput.value = settings.objectName || '';
     appBuilderInput.value = settings.appBuilderUrl;
+    imsOrgInput.value = settings.imsOrgId;
+    if (settings.legacySecrets) {
+      setStatus(
+        settingsStatus,
+        'This config still contains Salesforce credentials from an earlier version. Save to remove them, then rotate the client secret and refresh token in Salesforce.',
+        'error',
+      );
+    }
   }
 
   function readForm() {
-    const keep = (entered, existing) => entered || existing || '';
-    const instanceUrl = normaliseInstanceUrl(instanceInput.value);
-    let tokenUrl = tokenUrlInput.value.trim();
-    if (!tokenUrl && instanceUrl) {
-      tokenUrl = `${instanceUrl}/services/oauth2/token`;
-    }
     return {
-      instanceUrl,
-      clientId: keep(clientIdInput.value.trim(), state.settings.clientId),
-      clientSecret: keep(clientSecretInput.value.trim(), state.settings.clientSecret),
-      oauthAuthorizeUrl: authorizeInput.value.trim()
-        || 'https://login.salesforce.com/services/oauth2/authorize',
-      tokenUrl,
-      refreshToken: keep(refreshInput.value.trim(), state.settings.refreshToken),
-      scope: scopeInput.value.trim()
-        || 'api chatter_api full id openid refresh_token visualforce web',
-      callbackUrl: callbackInput.value.trim(),
-      oauthState: keep(oauthStateInput.value.trim(), state.settings.oauthState),
-      apiVersion: apiVersionInput.value.trim() || 'v59.0',
-      objectName: objectNameInput.value.trim(),
       appBuilderUrl: appBuilderInput.value.trim().replace(/\/+$/, ''),
+      imsOrgId: imsOrgInput.value.trim(),
     };
   }
 
@@ -636,7 +550,7 @@ function setStatus(node, message = '', type = 'info') {
     if (!isConfigured(settings)) {
       setStatus(
         settingsStatus,
-        'Instance URL, client ID/secret, token URL, refresh token, and App Builder URL are required.',
+        'App Builder URL and IMS org ID are required.',
         'error',
       );
       return;
@@ -648,7 +562,7 @@ function setStatus(node, message = '', type = 'info') {
       renderConfigured();
       setStatus(
         settingsStatus,
-        `Saved for everyone in ${org}. Mirror the same values into the App Builder .env before deploying Runtime actions.`,
+        `Saved for everyone in ${org}.`,
         'success',
       );
     });
@@ -657,12 +571,12 @@ function setStatus(node, message = '', type = 'info') {
   function onTest() {
     const settings = readForm();
     if (!isConfigured(settings)) {
-      setStatus(settingsStatus, 'Fill in the required connection fields first.', 'error');
+      setStatus(settingsStatus, 'Fill in the App Builder URL and IMS org ID first.', 'error');
       return;
     }
     withBusy(testBtn, 'Testing…', async () => {
       setStatus(settingsStatus, 'Calling App Builder → Salesforce…');
-      const result = await testConnection(settings);
+      const result = await testConnection(withAuth(settings));
       setStatus(
         settingsStatus,
         `Connected. ${result.count} createable entities (e.g. ${result.sample.join(', ') || 'none'}).`,
@@ -690,24 +604,14 @@ function setStatus(node, message = '', type = 'info') {
     el(
       'p',
       { class: 'hint' },
-      `Stored in the secrets sheet of ${org}'s da.live config (${KEYS.clientSecret}, ${KEYS.refreshToken}, …). `
-      + 'Anyone who can read that config can read these values. Form submissions use App Builder so secrets are not embedded in the published page.',
+      `Stored in ${org}'s da.live config. Salesforce credentials are not stored here: `
+      + 'they are set as App Builder action inputs, and the plugin calls those actions with your Adobe sign-in.',
     ),
     el(
       'form',
       { onsubmit: onSave },
-      field('Salesforce instance', instanceInput, el('span', { class: 'hint' }, 'Host only or full URL, e.g. myorg.my.salesforce.com')),
-      field('Consumer key (client ID)', clientIdInput),
-      field('Consumer secret', clientSecretInput),
-      field('OAuth authorize URL', authorizeInput),
-      field('Access / refresh token URL', tokenUrlInput, el('span', { class: 'hint' }, 'https://{instance}/services/oauth2/token')),
-      field('Refresh token', refreshInput),
-      field('Authorization scope', scopeInput),
-      field('OAuth callback URL', callbackInput),
-      field('OAuth state', oauthStateInput),
-      field('API version', apiVersionInput),
-      field('Default object', objectNameInput, el('span', { class: 'hint' }, 'Preferred sObject when loading entities, e.g. salesforce_car_licence_details__c')),
       field('App Builder base URL', appBuilderInput, el('span', { class: 'hint' }, 'Package URL that exposes /entities, /describe, and /submit')),
+      field('IMS org ID', imsOrgInput, el('span', { class: 'hint' }, 'The Adobe org that owns the App Builder project. Authors must belong to it.')),
       el('div', { class: 'actions' }, saveBtn, testBtn),
       settingsStatus,
     ),

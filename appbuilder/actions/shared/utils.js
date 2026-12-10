@@ -66,43 +66,20 @@ function parseJsonBody(params) {
   }
 }
 
-function parseJson(value) {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-}
-
 /**
- * AEM Forms often posts multipart/form-data with a `data` part containing JSON.
+ * With require-adobe-auth the gateway has already validated the IMS token and
+ * that the user belongs to the org in x-gw-ims-org-id. This also pins that org
+ * to the ones this deployment serves.
  */
-function parseMultipartData(params) {
+function imsOrgAllowed(params) {
+  const allowed = String(params.ALLOWED_IMS_ORG_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!allowed.length) return false;
   // eslint-disable-next-line no-underscore-dangle
-  const contentType = String((params.__ow_headers || {})['content-type'] || '');
-  const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
-  // eslint-disable-next-line no-underscore-dangle
-  if (!boundaryMatch || typeof params.__ow_body !== 'string') return undefined;
-
-  // eslint-disable-next-line no-underscore-dangle
-  let body = params.__ow_body;
-  try {
-    const decoded = Buffer.from(body, 'base64').toString('utf8');
-    if (decoded.includes(`--${boundaryMatch[1] || boundaryMatch[2]}`)) body = decoded;
-  } catch {
-    // Use the original body when it is not base64 encoded.
-  }
-
-  const boundary = boundaryMatch[1] || boundaryMatch[2];
-  const dataPart = body.split(`--${boundary}`).find((part) => (
-    /Content-Disposition:[^\r\n]*name="data"/i.test(part)
-  ));
-  if (!dataPart) return undefined;
-  const separator = dataPart.includes('\r\n\r\n') ? '\r\n\r\n' : '\n\n';
-  const value = dataPart.split(separator).slice(1).join(separator).replace(/\r?\n$/, '')
-    .trim();
-  return parseJson(value);
+  const org = String((params.__ow_headers || {})['x-gw-ims-org-id'] || '').trim();
+  return allowed.includes(org);
 }
 
 module.exports = {
@@ -113,6 +90,5 @@ module.exports = {
   optionsResponse,
   errorResponse,
   parseJsonBody,
-  parseJson,
-  parseMultipartData,
+  imsOrgAllowed,
 };

@@ -89,16 +89,16 @@ async function main(params) {
       message: 'Copy refreshToken to SALESFORCE_REFRESH_TOKEN in .env, then redeploy.',
       refreshToken: tokens.refresh_token,
       instanceUrl: tokens.instance_url,
+      scope: tokens.scope,
     }, {
       'Cache-Control': 'no-store',
       Pragma: 'no-cache',
     });
   } catch (error) {
-    logger.error(`${error.message} (${error.status || 500})`);
-    return jsonResponse(error.status || 502, {
+    logger.error(`${error.message} (${error.status || 500}) ${JSON.stringify(error.details || '')}`);
+    return jsonResponse(502, {
       status: 'failure',
       message: error.message,
-      errors: error.details,
     }, {
       'Cache-Control': 'no-store',
       Pragma: 'no-cache',

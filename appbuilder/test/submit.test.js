@@ -1,104 +1,237 @@
-const { describe, it } = require('node:test');
+const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const { main } = require('../actions/submit/index.js');
 const {
-  buildSalesforcePayload,
-  extractSalesforceInput,
-  validatePayload,
-  main,
-  CAR_LICENCE_FIELDS,
-} = require('../actions/submit/index.js');
+  buildRecord,
+  definitionUrl,
+  extractFormDefinitions,
+  _clearCache,
+} = require('../actions/shared/form-definition');
+const rateLimit = require('../actions/shared/rate-limit');
+const { imsOrgAllowed } = require('../actions/shared/utils');
 
-describe('Salesforce submit (demo-open-auth patterns)', () => {
-  it('car licence allowlist only forwards known fields', () => {
-    assert.deepEqual(buildSalesforcePayload({
-      Name__c: 'Alex Citizen',
-      Email_Address__c: 'alex@example.com',
-      attribute__c: 'user-id',
-      unexpected: 'not forwarded',
-      SALESFORCE_CONSUMER_SECRET: 'not forwarded',
-    }, 'salesforce_car_licence_details__c'), {
-      Name__c: 'Alex Citizen',
-      Email_Address__c: 'alex@example.com',
-      attribute__c: 'user-id',
-    });
-    assert.ok(CAR_LICENCE_FIELDS.includes('Name__c'));
+const ORIGINS = 'https://*--site--org.aem.page,https://*--site--org.aem.live';
+
+const DEFINITION = {
+  entity: 'Lead',
+  fields: [
+    { name: 'LastName', label: 'Last Name', type: 'text', required: true },
+    { name: 'Company', label: 'Company', type: 'text', required: true },
+    { name: 'Email', label: 'Email', type: 'email' },
+    { name: 'LeadSource', label: 'Source', type: 'select', options: ['Web', 'Phone'] },
+    { name: 'HasOptedOutOfEmail', label: 'Opt out', type: 'checkbox' },
+    { name: 'OwnerId', label: 'Owner', type: 'text' },
+  ],
+};
+
+function pageHtml(...defs) {
+  return defs.map((d) => `<div class="sf-form"><div><div><pre><code>${
+    JSON.stringify(d).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+  }</code></pre></div></div></div>`).join('\n');
+}
+
+function fakeFetch(html, calls = []) {
+  return async (url) => {
+    calls.push(url);
+    return { ok: true, status: 200, text: async () => html };
+  };
+}
+
+function memoryStore() {
+  const data = new Map();
+  return async () => ({
+    get: async (k) => (data.has(k) ? { value: data.get(k) } : undefined),
+    put: async (k, v) => data.set(k, v),
   });
+}
 
-  it('requires a name and valid email for car licence object', () => {
-    assert.deepEqual(
-      validatePayload({ Email_Address__c: 'invalid' }, 'salesforce_car_licence_details__c'),
-      [
-        'Name__c is required',
-        'Email_Address__c must be a valid email address',
-      ],
+const CONFIG = {
+  SALESFORCE_CONSUMER_KEY: 'k',
+  SALESFORCE_CONSUMER_SECRET: 's',
+  SALESFORCE_REFRESH_TOKEN: 'r',
+  SALESFORCE_TOKEN_URL: 'https://example.my.salesforce.com/services/oauth2/token',
+  SALESFORCE_INSTANCE_URL: 'https://example.my.salesforce.com',
+  ALLOWED_FORM_ORIGINS: ORIGINS,
+  LOG_LEVEL: 'error',
+};
+
+function request(body, ip = '203.0.113.7') {
+  return {
+    ...CONFIG,
+    __ow_method: 'post',
+    __ow_headers: { 'x-forwarded-for': ip },
+    __ow_body: JSON.stringify(body),
+  };
+}
+
+function validBody(overrides = {}) {
+  return {
+    form: { url: 'https://main--site--org.aem.live/contact', index: 0 },
+    entity: 'Lead',
+    fields: { LastName: 'Citizen', Company: 'Acme', Email: 'alex@example.com' },
+    _sf_hp: '',
+    _sf_ts: Date.now() - 10000,
+    ...overrides,
+  };
+}
+
+describe('form definition allowlist', () => {
+  it('accepts only allowlisted https origins, with * as one branch name', () => {
+    assert.equal(
+      definitionUrl('https://main--site--org.aem.live/contact', ORIGINS),
+      'https://main--site--org.aem.live/contact.plain.html',
     );
+    assert.equal(
+      definitionUrl('https://feat-x--site--org.aem.page/en/', ORIGINS),
+      'https://feat-x--site--org.aem.page/en/index.plain.html',
+    );
+    assert.equal(definitionUrl('https://evil.com/contact', ORIGINS), null);
+    assert.equal(definitionUrl('https://a--b--site--org.aem.live/x', ORIGINS), null);
+    assert.equal(definitionUrl('http://main--site--org.aem.live/x', ORIGINS), null);
+    assert.equal(definitionUrl('https://main--site--org.aem.live/a/../b', ORIGINS), 'https://main--site--org.aem.live/b.plain.html');
+    assert.equal(definitionUrl('https://main--site--org.aem.live/x', ''), null);
   });
 
-  it('extracts plugin { entity, fields } shape', () => {
-    assert.deepEqual(extractSalesforceInput({
-      entity: 'Lead',
-      fields: { FirstName: 'Alex', LastName: 'Citizen' },
-    }), {
-      entity: 'Lead',
-      record: { FirstName: 'Alex', LastName: 'Citizen' },
+  it('extracts every sf-form definition in order and strips denied fields', () => {
+    const defs = extractFormDefinitions(pageHtml(DEFINITION, { entity: 'Case', fields: [{ name: 'Subject' }] }));
+    assert.equal(defs.length, 2);
+    assert.equal(defs[0].entity, 'Lead');
+    assert.ok(!defs[0].fields.some((f) => f.name === 'OwnerId'));
+    assert.equal(defs[1].entity, 'Case');
+  });
+
+  it('builds the record from definition fields only and validates values', () => {
+    const [def] = extractFormDefinitions(pageHtml(DEFINITION));
+    const ok = buildRecord(def, {
+      LastName: ' Citizen ', Company: 'Acme', LeadSource: 'Web', OwnerId: '005x', Extra: 'x',
     });
+    assert.deepEqual(ok.errors, []);
+    assert.deepEqual(ok.record, {
+      LastName: 'Citizen', Company: 'Acme', LeadSource: 'Web', HasOptedOutOfEmail: false,
+    });
+    assert.deepEqual(ok.ignored.sort(), ['Extra', 'OwnerId']);
+
+    const bad = buildRecord(def, { Email: 'nope', LeadSource: 'Fax', Company: { $ne: 1 } });
+    assert.deepEqual(bad.errors, [
+      'Last Name is required',
+      'Company has an invalid value',
+      'Email must be a valid email address',
+      'Source has an unsupported value',
+    ]);
+  });
+});
+
+describe('POST /submit', () => {
+  beforeEach(() => {
+    _clearCache();
+    rateLimit._resetMemory();
   });
 
-  it('extracts nested AEM Forms data field (CarLicenceInput)', () => {
-    assert.deepEqual(extractSalesforceInput({
-      SALESFORCE_OBJECT_NAME: 'salesforce_car_licence_details__c',
-      data: JSON.stringify({
-        afJsonSchemaRoot: {},
-        CarLicenceInput: {
-          Name__c: 'Alex Citizen',
-          Email_Address__c: 'alex@example.com',
-        },
-      }),
-    }), {
-      entity: 'salesforce_car_licence_details__c',
-      record: {
-        Name__c: 'Alex Citizen',
-        Email_Address__c: 'alex@example.com',
+  it('creates the definition entity with allowlisted fields only', async () => {
+    const created = [];
+    const res = await main(request(validBody({
+      fields: {
+        LastName: 'Citizen', Company: 'Acme', OwnerId: '005evil', IsDeleted: true,
+      },
+    })), {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      createRecord: async (_p, entity, record) => {
+        created.push({ entity, record });
+        return { id: '00Q1' };
       },
     });
+    assert.equal(res.statusCode, 201);
+    assert.deepEqual(created, [{
+      entity: 'Lead',
+      record: { LastName: 'Citizen', Company: 'Acme', HasOptedOutOfEmail: false },
+    }]);
   });
 
-  it('extracts nested AEM Forms raw multipart body', () => {
-    const boundary = '----TestBoundary';
-    const body = [
-      `--${boundary}`,
-      'Content-Disposition: form-data; name="data"',
-      '',
-      '{"afJsonSchemaRoot":{},"CarLicenceInput":{"Name__c":"Alex Citizen","Email_Address__c":"alex@example.com"}}',
-      `--${boundary}--`,
-      '',
-    ].join('\r\n');
-    assert.deepEqual(extractSalesforceInput({
-      SALESFORCE_OBJECT_NAME: 'salesforce_car_licence_details__c',
-      __ow_headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-      __ow_body: Buffer.from(body).toString('base64'),
-    }), {
-      entity: 'salesforce_car_licence_details__c',
-      record: {
-        Name__c: 'Alex Citizen',
-        Email_Address__c: 'alex@example.com',
+  it('rejects a forged entity', async () => {
+    const res = await main(request(validBody({ entity: 'User' })), {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      createRecord: async () => assert.fail('should not create'),
+    });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('rejects forms hosted on other origins without fetching them', async () => {
+    const calls = [];
+    const res = await main(request(validBody({ form: { url: 'https://evil.com/x', index: 0 } })), {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION), calls),
+      store: memoryStore(),
+    });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(calls, []);
+  });
+
+  it('silently drops honeypot and too-fast submissions', async () => {
+    const deps = {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      createRecord: async () => assert.fail('should not create'),
+    };
+    const hp = await main(request(validBody({ _sf_hp: 'http://spam' })), deps);
+    assert.equal(hp.statusCode, 200);
+    const fast = await main(request(validBody({ _sf_ts: Date.now() })), deps);
+    assert.equal(fast.statusCode, 200);
+    const missing = await main(request(validBody({ _sf_ts: undefined })), deps);
+    assert.equal(missing.statusCode, 200);
+  });
+
+  it('rate limits per client IP with Retry-After', async () => {
+    const deps = {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      createRecord: async () => ({ id: '00Q1' }),
+    };
+    const params = (ip) => ({ ...request(validBody(), ip), SUBMIT_RATE_LIMIT: '2' });
+    assert.equal((await main(params('198.51.100.1'), deps)).statusCode, 201);
+    assert.equal((await main(params('198.51.100.1'), deps)).statusCode, 201);
+    const limited = await main(params('198.51.100.1'), deps);
+    assert.equal(limited.statusCode, 429);
+    assert.ok(Number(limited.headers['Retry-After']) > 0);
+    assert.equal((await main(params('198.51.100.2'), deps)).statusCode, 201);
+  });
+
+  it('falls back to in-memory limits when State is unavailable', async () => {
+    const deps = {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: async () => { throw new Error('no state'); },
+      createRecord: async () => ({ id: '00Q1' }),
+    };
+    const params = { ...request(validBody()), SUBMIT_RATE_LIMIT: '1' };
+    assert.equal((await main(params, deps)).statusCode, 201);
+    assert.equal((await main(params, deps)).statusCode, 429);
+  });
+
+  it('hides Salesforce error details from the caller', async () => {
+    const res = await main(request(validBody()), {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      createRecord: async () => {
+        const e = new Error('FIELD_INTEGRITY_EXCEPTION: secret internals');
+        e.status = 400;
+        throw e;
       },
     });
+    assert.equal(res.statusCode, 502);
+    assert.doesNotMatch(JSON.stringify(res.body), /secret internals/);
   });
 
-  it('rejects methods other than POST', async () => {
-    const response = await main({ __ow_method: 'GET' });
-    assert.equal(response.statusCode, 405);
-    assert.equal(response.body.message, 'Method not allowed');
+  it('fails closed when ALLOWED_FORM_ORIGINS is not set', async () => {
+    const res = await main({ ...request(validBody()), ALLOWED_FORM_ORIGINS: '' }, {});
+    assert.equal(res.statusCode, 500);
   });
+});
 
-  it('reports missing server-side configuration without exposing credentials', async () => {
-    const response = await main({
-      __ow_method: 'POST',
-      Name__c: 'Alex Citizen',
-      Email_Address__c: 'alex@example.com',
-    });
-    assert.equal(response.statusCode, 500);
-    assert.equal(response.body.message, 'Salesforce integration is not configured');
+describe('IMS org allowlist for authoring actions', () => {
+  it('requires x-gw-ims-org-id to be allowlisted and fails closed', () => {
+    const headers = { 'x-gw-ims-org-id': 'ABC@AdobeOrg' };
+    assert.equal(imsOrgAllowed({ ALLOWED_IMS_ORG_IDS: 'ABC@AdobeOrg', __ow_headers: headers }), true);
+    assert.equal(imsOrgAllowed({ ALLOWED_IMS_ORG_IDS: 'XYZ@AdobeOrg', __ow_headers: headers }), false);
+    assert.equal(imsOrgAllowed({ ALLOWED_IMS_ORG_IDS: '', __ow_headers: headers }), false);
   });
 });

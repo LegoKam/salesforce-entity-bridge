@@ -2,14 +2,15 @@
 
 An Edge Delivery Services / Experience Workspace plugin that connects to Salesforce, lists createable entities (Lead, Contact, …), lets authors pick fields and HTML control types, then inserts an Edge Delivery **`sf-form`** block. The block stores a JSON definition; on the published page it renders a presentable form. Submissions go to Salesforce through **Adobe App Builder** (I/O Runtime).
 
-Credentials live in the organisation’s da.live **secrets** sheet and in App Builder `.env` — never in page content or git.
+Salesforce credentials live only in the App Builder `.env` (deployed as action inputs). They are never stored in the da.live config, page content, or git.
+
+Replace `{owner}`, `{repo}`, and `{namespace}` below with your GitHub owner, repository, and App Builder Runtime namespace.
 
 | | |
 | --- | --- |
-| Preview | https://main--salesforce-entity-bridge--LegoKam.aem.page/ |
-| Live | https://main--salesforce-entity-bridge--LegoKam.aem.live/ |
-| Demo form | https://main--salesforce-entity-bridge--LegoKam.aem.page/form |
-| Canvas | https://da.live/canvas#/legokam/salesforce-entity-bridge/form |
+| Preview | `https://main--{repo}--{owner}.aem.page/` |
+| Live | `https://main--{repo}--{owner}.aem.live/` |
+| Canvas | `https://da.live/canvas#/{owner}/{repo}/form` |
 
 Plugin: [`tools/salesforce-entity-bridge/`](tools/salesforce-entity-bridge/) · Block: [`blocks/sf-form/`](blocks/sf-form/) · Runtime: [`appbuilder/`](appbuilder/)
 
@@ -25,7 +26,7 @@ In Experience Workspace, open **Panels → Extensions → Salesforce Entity Brid
 
 ### 2. Configure settings
 
-Open **Settings**. Salesforce Connected App values and the App Builder base URL are stored in the org’s da.live config (`secrets` sheet). Use **Test connection** to verify Runtime can list createable sObjects.
+Open **Settings** and enter the App Builder base URL and the IMS org ID of the App Builder project. These are stored in the org’s da.live config (`secrets` sheet) and are not secret. Use **Test connection** to verify Runtime can list createable sObjects with your Adobe sign-in.
 
 ![Settings with successful Salesforce connection](docs/screenshots/02-settings-connected.png)
 
@@ -55,7 +56,7 @@ On the Edge Delivery preview / live site, visitors see the presentable form (two
 
 ### 7. Submit → Salesforce
 
-Submit posts JSON to App Builder `/submit`. On success the form shows the created record id.
+Submit posts JSON to App Builder `/submit`, which re-reads the published form definition and creates the record. On success the form shows the created record id.
 
 ![Form success — Created Lead id](docs/screenshots/07-submit-success.png)
 
@@ -67,7 +68,7 @@ The Lead appears in Salesforce (e.g. Today’s Leads).
 
 ## What you get
 
-- **Settings** — Salesforce Connected App + App Builder URL in da.live `secrets`
+- **Settings** — App Builder URL + IMS org ID in da.live `secrets` (no credentials)
 - **Load entities / describe** — createable sObjects and fields via App Builder
 - **Field picker** — choose fields, HTML types, **Show selected**, and ↑↓ order
 - **Insert `sf-form`** — Edge Delivery authoring table + JSON definition
@@ -86,7 +87,26 @@ Bootstrap refresh token
   Browser → Salesforce authorize → App Builder /oauth-callback → .env
 ```
 
-`submit` follows securgov `demo-open-auth` patterns: AEM Forms `data` / multipart extraction, field allowlisting, and `{ status, id, message }` responses.
+## Security
+
+| Endpoint | Caller | Protection |
+| --- | --- | --- |
+| `/entities`, `/describe` | Authors in the plugin | `require-adobe-auth: true`: the gateway validates the author’s IMS token and membership of the org in `x-gw-ims-org-id`. The action also requires that org to be in `ALLOWED_IMS_ORG_IDS`. |
+| `/submit` | Anonymous site visitors | Server-side allowlist, honeypot + minimum fill time, per-IP rate limit. |
+| `/oauth-callback` | Admin’s browser, redirected by Salesforce | `SALESFORCE_OAUTH_STATE` must match. |
+
+`/submit` never trusts the entity or field list in the request. The block sends the page URL and the block’s index on the page. The action then:
+
+1. Checks the page origin against `ALLOWED_FORM_ORIGINS` (`*` matches one branch name).
+2. Fetches `{page}.plain.html` from that origin (cached 60 seconds) and reads the published `sf-form` JSON.
+3. Creates only that definition’s entity, with only its fields. System fields such as `Id`, `OwnerId`, `RecordTypeId`, and `CreatedById` are always dropped.
+4. Validates required fields, email format, and picklist values.
+
+A filled honeypot or a submission sooner than 2 seconds after render gets a fake success and is dropped. More than `SUBMIT_RATE_LIMIT` submissions per `SUBMIT_RATE_WINDOW_SECONDS` from one IP get `429` with `Retry-After`. Counters are stored in App Builder State; if State is unavailable, each container limits in memory.
+
+Changing what a form can write therefore requires publish rights on the site. A form only submits from a published page on an allowed origin, so the local `aem up` server cannot submit.
+
+Salesforce error details are logged, not returned to visitors.
 
 ### Inserted block shape
 
@@ -104,8 +124,8 @@ On the page that becomes `<div class="sf-form">…</div>`. `blocks/sf-form` pars
 ### 1. Clone and run locally
 
 ```sh
-git clone https://github.com/LegoKam/salesforce-entity-bridge.git
-cd salesforce-entity-bridge
+git clone https://github.com/{owner}/{repo}.git
+cd {repo}
 npm i
 npx -y @adobe/aem-cli up
 ```
@@ -114,13 +134,10 @@ Plugin: `http://localhost:3000/tools/salesforce-entity-bridge/salesforce-entity-
 
 ### 2. Deploy App Builder actions
 
-Adobe I/O **App Builder** project **SfEntityBridge** (Production):
-
 | | |
 | --- | --- |
-| Runtime | `https://31876-sfentitybridge.adobeioruntime.net` |
-| Package base | `https://31876-sfentitybridge.adobeioruntime.net/api/v1/web/salesforce-entity-bridge` |
-| OAuth callback | `https://31876-sfentitybridge.adobeio-static.net/api/v1/web/salesforce-entity-bridge/oauth-callback` |
+| Package base | `https://{namespace}.adobeioruntime.net/api/v1/web/salesforce-entity-bridge` |
+| OAuth callback | `https://{namespace}.adobeio-static.net/api/v1/web/salesforce-entity-bridge/oauth-callback` |
 
 See [`appbuilder/README.md`](appbuilder/README.md). From `appbuilder/`: configure `.env`, then `aio app deploy`.
 
@@ -128,7 +145,7 @@ Do **not** duplicate `Access-Control-*` headers in action responses — Runtime�
 
 ### 3. Register the plugin in da.live
 
-1. Open [da.live/config#/legokam/salesforce-entity-bridge/](https://da.live/config#/legokam/salesforce-entity-bridge/)
+1. Open `https://da.live/config#/{owner}/{repo}/`
 2. On the **library** sheet, add:
 
    | title                    | path                                                            | ref |
@@ -145,32 +162,41 @@ Do **not** duplicate `Access-Control-*` headers in action responses — Runtime�
 
 ---
 
-## Configure secrets
+## Configure
 
-In the plugin **Settings** (or the org [secrets](https://da.live/config#/legokam/) sheet):
+### App Builder `.env` (secrets)
 
-| da.live key | App Builder `.env` | Notes |
-| --- | --- | --- |
-| `sf.instance-url` | `SALESFORCE_INSTANCE_URL` | e.g. `https://YOUR_ORG.my.salesforce.com` |
-| `sf.client-id` | `SALESFORCE_CONSUMER_KEY` | Connected App consumer key |
-| `sf.client-secret` | `SALESFORCE_CONSUMER_SECRET` | Connected App secret |
-| `sf.oauth-authorize-url` | `SALESFORCE_AUTHORIZATION_URL` | Usually login.salesforce.com authorize |
-| `sf.token-url` | `SALESFORCE_TOKEN_URL` | Instance token endpoint |
-| `sf.refresh-token` | `SALESFORCE_REFRESH_TOKEN` | From OAuth callback |
-| `sf.scope` | `SALESFORCE_OAUTH_SCOPE` | `api chatter_api full id openid refresh_token visualforce web` |
-| `sf.callback-url` | `SALESFORCE_CALLBACK_URL` | Must match Connected App callback |
-| `sf.oauth-state` | `SALESFORCE_OAUTH_STATE` | OAuth state |
-| `sf.api-version` | `SALESFORCE_API_VERSION` | e.g. `v59.0` |
-| `sf.object-name` | `SALESFORCE_OBJECT_NAME` | Default / preferred object |
-| `sf.app-builder-url` | *(plugin only)* | Package base URL ending in `/salesforce-entity-bridge` |
+Copy [`appbuilder/.env.example`](appbuilder/.env.example) to `appbuilder/.env`:
 
-Mirror Salesforce values into `appbuilder/.env` before deploy. Published pages only store the App Builder **submit** URL, not client secret or refresh token.
+| Variable | Notes |
+| --- | --- |
+| `SALESFORCE_CONSUMER_KEY` / `SALESFORCE_CONSUMER_SECRET` | Connected App |
+| `SALESFORCE_REFRESH_TOKEN` | From `/oauth-callback` |
+| `SALESFORCE_INSTANCE_URL` / `SALESFORCE_TOKEN_URL` | Your My Domain |
+| `SALESFORCE_OAUTH_SCOPE` | `api refresh_token` |
+| `SALESFORCE_CALLBACK_URL` / `SALESFORCE_OAUTH_STATE` | Must match the Connected App |
+| `ALLOWED_IMS_ORG_IDS` | IMS orgs whose authors may call `/entities` and `/describe` |
+| `ALLOWED_FORM_ORIGINS` | e.g. `https://*--{repo}--{owner}.aem.page,https://*--{repo}--{owner}.aem.live` |
+| `SUBMIT_RATE_LIMIT` / `SUBMIT_RATE_WINDOW_SECONDS` | Default 5 per 60 seconds |
+
+### OAuth scope
+
+In the Connected App, select only **Manage user data via APIs (api)** and **Perform requests at any time (refresh_token, offline_access)**. Then re-authorize so the refresh token carries the narrow scope (see [`appbuilder/README.md`](appbuilder/README.md)). The callback response shows the granted `scope`. Existing refresh tokens keep the scope they were issued with until you re-authorize.
+
+### Plugin settings (da.live `secrets` sheet)
+
+| Key | Value |
+| --- | --- |
+| `sf.app-builder-url` | Package base URL ending in `/salesforce-entity-bridge` |
+| `sf.ims-org-id` | IMS org of the App Builder project, e.g. `XXXX@AdobeOrg` |
+
+Saving Settings removes credential rows written by earlier versions (`sf.client-secret`, `sf.refresh-token`, …). If your config ever held them, rotate the Connected App secret and revoke the refresh token in Salesforce.
 
 ---
 
 ## Use
 
-1. **Settings** → save connection + App Builder URL → **Test connection**
+1. **Settings** → save App Builder URL + IMS org ID → **Test connection**
 2. **Load entities** → pick an sObject (e.g. Lead)
 3. Select fields / HTML types → optional title → **Build form**
 4. **Insert at cursor** (Edge Delivery `sf-form` table)

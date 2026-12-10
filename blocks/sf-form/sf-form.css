@@ -166,3 +166,11 @@
   background: #f4f6f9;
   border-radius: 8px;
 }
+
+.sf-form .sf-form-hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}

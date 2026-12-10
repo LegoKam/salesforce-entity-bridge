@@ -5,6 +5,7 @@ const {
   jsonResponse,
   optionsResponse,
   methodOf,
+  imsOrgAllowed,
   parseJsonBody,
 } = require('../shared/utils');
 
@@ -17,6 +18,11 @@ async function main(params) {
   if (isOptions(params)) return optionsResponse();
   if (methodOf(params) !== 'POST' && methodOf(params) !== 'GET') {
     return jsonResponse(405, { status: 'failure', message: 'Method not allowed' }, { Allow: 'GET, POST, OPTIONS' });
+  }
+
+  if (!imsOrgAllowed(params)) {
+    logger.warn('Rejected caller from an IMS org that is not allowlisted');
+    return jsonResponse(403, { status: 'failure', message: 'Forbidden' });
   }
 
   const missing = missingConfig(params);
@@ -46,11 +52,10 @@ async function main(params) {
       fields: data.fields || [],
     });
   } catch (error) {
-    logger.error(`${error.message} (${error.status || 500})`);
+    logger.error(`${error.message} (${error.status || 500}) ${JSON.stringify(error.details || '')}`);
     return jsonResponse(error.status || 502, {
       status: 'failure',
-      message: error.message,
-      errors: error.details,
+      message: 'Salesforce request failed',
     });
   }
 }

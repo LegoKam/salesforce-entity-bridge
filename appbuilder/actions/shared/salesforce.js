@@ -13,10 +13,9 @@ function stripQuotes(value) {
   return String(value || '').trim().replace(/^["']|["']$/g, '');
 }
 
+/** Configuration comes only from deployed action inputs, never the request. */
 function credentials(params) {
-  const instanceUrl = String(
-    first(params.SALESFORCE_INSTANCE_URL, params.instanceUrl),
-  ).replace(/\/+$/, '');
+  const instanceUrl = String(params.SALESFORCE_INSTANCE_URL || '').trim().replace(/\/+$/, '');
   const normalised = instanceUrl
     ? (/^https?:\/\//i.test(instanceUrl) ? instanceUrl : `https://${instanceUrl}`)
     : '';
@@ -24,22 +23,18 @@ function credentials(params) {
   apiVersion = String(apiVersion).replace(/^\/+|\/+$/g, '');
   if (apiVersion && !apiVersion.startsWith('v')) apiVersion = `v${apiVersion}`;
 
-  const objectName = String(
-    first(params.SALESFORCE_OBJECT_NAME, params.objectName, params.entity),
-  ).replace(/[^a-zA-Z0-9_]/g, '');
-
   return {
     instanceUrl: normalised,
-    clientId: first(params.SALESFORCE_CONSUMER_KEY, params.clientId),
-    clientSecret: first(params.SALESFORCE_CONSUMER_SECRET, params.clientSecret),
-    tokenUrl: first(params.SALESFORCE_TOKEN_URL, params.tokenUrl),
-    refreshToken: first(params.SALESFORCE_REFRESH_TOKEN, params.refreshToken),
-    scope: stripQuotes(first(params.SALESFORCE_OAUTH_SCOPE, params.scope)),
-    authorizeUrl: first(params.SALESFORCE_AUTHORIZATION_URL, params.oauthAuthorizeUrl),
-    callbackUrl: first(params.SALESFORCE_CALLBACK_URL, params.callbackUrl),
-    oauthState: first(params.SALESFORCE_OAUTH_STATE, params.oauthState),
+    clientId: first(params.SALESFORCE_CONSUMER_KEY),
+    clientSecret: first(params.SALESFORCE_CONSUMER_SECRET),
+    tokenUrl: first(params.SALESFORCE_TOKEN_URL),
+    refreshToken: first(params.SALESFORCE_REFRESH_TOKEN),
+    scope: stripQuotes(params.SALESFORCE_OAUTH_SCOPE),
+    authorizeUrl: first(params.SALESFORCE_AUTHORIZATION_URL),
+    callbackUrl: first(params.SALESFORCE_CALLBACK_URL),
+    oauthState: first(params.SALESFORCE_OAUTH_STATE),
     apiVersion,
-    objectName,
+    objectName: String(params.SALESFORCE_OBJECT_NAME || '').replace(/[^a-zA-Z0-9_]/g, ''),
   };
 }
 

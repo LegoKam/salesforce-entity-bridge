@@ -1,43 +1,45 @@
 # App Builder — Salesforce Entity Bridge
 
-Adobe I/O **App Builder** project **SfEntityBridge** (`Salesforce Entity Bridge`) · org `31876` · workspace **Production**.
-
-> Note: the earlier `374SalmonBooby` Console project is type **default** (`runtime_enabled: false`) and cannot host actions. Use **SfEntityBridge** instead.
+Runtime actions for the plugin and the `sf-form` block. Replace `{namespace}` with your App Builder Runtime namespace (shown by `aio app info` or in the Console workspace).
 
 | | |
 | --- | --- |
-| Runtime | `https://31876-sfentitybridge.adobeioruntime.net` |
-| Static / web | `https://31876-sfentitybridge.adobeio-static.net` |
-| Namespace | `31876-sfentitybridge` |
+| Package base | `https://{namespace}.adobeioruntime.net/api/v1/web/salesforce-entity-bridge` |
+| OAuth callback | `https://{namespace}.adobeio-static.net/api/v1/web/salesforce-entity-bridge/oauth-callback` |
 
 ## Actions
 
-| Action | URL |
-| ------ | --- |
-| `entities` | `…/salesforce-entity-bridge/entities` |
-| `describe` | `…/salesforce-entity-bridge/describe` |
-| `submit` | `…/salesforce-entity-bridge/submit` |
-| `oauth-callback` | `…/salesforce-entity-bridge/oauth-callback` |
+| Action | Auth | Purpose |
+| ------ | ---- | ------- |
+| `entities` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | List createable sObjects |
+| `describe` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | Fields of one sObject |
+| `submit` | Public: published-form allowlist, honeypot, rate limit | Create a record |
+| `oauth-callback` | Public: OAuth `state` | Exchange the code for a refresh token |
 
-Plugin **Settings → App Builder base URL**:
-
-```
-https://31876-sfentitybridge.adobeioruntime.net/api/v1/web/salesforce-entity-bridge
-```
-
-Salesforce Connected App **Callback URL**:
-
-```
-https://31876-sfentitybridge.adobeio-static.net/api/v1/web/salesforce-entity-bridge/oauth-callback
-```
+All actions use `nodejs:20` and `LOG_LEVEL: info`. See the Security section of the [root README](../README.md#security) for how `/submit` validates submissions.
 
 ## Setup
 
 ```sh
-aio app use SfEntityBridge-Production.json   # or: aio console workspace download && aio app use …
-# ensure .env has SALESFORCE_* and AIO_runtime_*
+aio console workspace download   # gitignored; then:
+aio app use <downloaded-workspace>.json
+cp .env.example .env              # fill in SALESFORCE_*, ALLOWED_*, SUBMIT_*
 npm i
+npm test
 aio app deploy
 ```
 
-Do not commit `.env`, `.aio`, or `*-Production.json` / Console download JSON.
+## Get a refresh token with the narrow scope
+
+1. In the Salesforce Connected App, set **Selected OAuth Scopes** to only `api` and `refresh_token, offline_access`, and set the callback URL above.
+2. Set `SALESFORCE_OAUTH_STATE` in `.env` to a random value and deploy.
+3. Open in a browser (URL-encode the callback):
+
+   ```
+   {SALESFORCE_AUTHORIZATION_URL}?response_type=code&client_id={SALESFORCE_CONSUMER_KEY}&redirect_uri={SALESFORCE_CALLBACK_URL}&scope=api%20refresh_token&state={SALESFORCE_OAUTH_STATE}
+   ```
+
+4. Check that the callback shows `"scope": "api refresh_token"`, copy `refreshToken` into `SALESFORCE_REFRESH_TOKEN`, and redeploy.
+5. Revoke the old token in Salesforce (**Connected Apps OAuth Usage** or the user’s **OAuth Connected Apps**).
+
+Do not commit `.env`, `.aio`, or Console download JSON.

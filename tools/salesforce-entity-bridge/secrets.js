@@ -1,11 +1,10 @@
 /*
- * Organisation-wide Salesforce connection settings, stored as key/value rows
- * in a `secrets` sheet of the org's da.live config
- * (https://da.live/config#/{org}/). Access is governed by the org's CONFIG
- * permissions.
+ * Organisation-wide plugin settings, stored as key/value rows in a `secrets`
+ * sheet of the org's da.live config (https://da.live/config#/{org}/).
  *
- * The same values must also be set as App Builder action inputs / .env so
- * form submissions never expose credentials to the browser.
+ * Only non-secret values live here: where the App Builder actions are and
+ * which IMS org to call them as. Salesforce credentials stay in the App
+ * Builder .env (deployed as action inputs) and never reach the browser.
  */
 
 const DA_ADMIN = 'https://admin.da.live';
@@ -13,25 +12,26 @@ const DA_ADMIN = 'https://admin.da.live';
 export const SHEET_NAME = 'secrets';
 
 export const KEYS = {
-  instanceUrl: 'sf.instance-url',
-  clientId: 'sf.client-id',
-  clientSecret: 'sf.client-secret',
-  oauthAuthorizeUrl: 'sf.oauth-authorize-url',
-  tokenUrl: 'sf.token-url',
-  refreshToken: 'sf.refresh-token',
-  scope: 'sf.scope',
-  callbackUrl: 'sf.callback-url',
-  oauthState: 'sf.oauth-state',
-  apiVersion: 'sf.api-version',
-  objectName: 'sf.object-name',
   appBuilderUrl: 'sf.app-builder-url',
+  imsOrgId: 'sf.ims-org-id',
 };
 
-const DEFAULTS = {
-  oauthAuthorizeUrl: 'https://login.salesforce.com/services/oauth2/authorize',
-  scope: 'api chatter_api full id openid refresh_token visualforce web',
-  apiVersion: 'v59.0',
-};
+/** Rows written by earlier versions; removed on the next save. */
+export const RETIRED_KEYS = [
+  'sf.instance-url',
+  'sf.client-id',
+  'sf.client-secret',
+  'sf.oauth-authorize-url',
+  'sf.token-url',
+  'sf.refresh-token',
+  'sf.scope',
+  'sf.callback-url',
+  'sf.oauth-state',
+  'sf.api-version',
+  'sf.object-name',
+];
+
+const DEFAULTS = {};
 
 const toSheet = (data) => ({
   total: data.length,
@@ -51,6 +51,11 @@ function getSheetRows(json, name) {
   return [];
 }
 
+/** True when the stored config still holds credentials from earlier versions. */
+export function hasRetiredSecrets(json) {
+  return getSheetRows(json, SHEET_NAME).some((row) => RETIRED_KEYS.includes(row.key));
+}
+
 /** Read the plugin's settings out of a da.live config JSON. */
 export function readSettings(json) {
   const rows = getSheetRows(json, SHEET_NAME);
@@ -60,6 +65,7 @@ export function readSettings(json) {
     if (row?.value) settings[prop] = String(row.value);
     else if (settings[prop] === undefined) settings[prop] = '';
   });
+  settings.legacySecrets = hasRetiredSecrets(json);
   return settings;
 }
 
@@ -69,7 +75,9 @@ export function readSettings(json) {
  * A setting that is `undefined` keeps its stored value.
  */
 export function upsertSettings(json, settings) {
-  const rows = getSheetRows(json, SHEET_NAME).map((row) => ({ ...row }));
+  const rows = getSheetRows(json, SHEET_NAME)
+    .filter((row) => !RETIRED_KEYS.includes(row.key))
+    .map((row) => ({ ...row }));
   Object.entries(KEYS).forEach(([prop, key]) => {
     const value = settings[prop];
     if (value === undefined) return;
@@ -168,20 +176,5 @@ export async function saveSettings({ org, token, settings }) {
 }
 
 export function isConfigured(settings) {
-  return !!(
-    settings?.instanceUrl
-    && settings?.clientId
-    && settings?.clientSecret
-    && settings?.tokenUrl
-    && settings?.refreshToken
-    && settings?.appBuilderUrl
-  );
-}
-
-/** Normalise an instance host to https://host with no trailing slash. */
-export function normaliseInstanceUrl(value) {
-  const raw = String(value || '').trim().replace(/\/+$/, '');
-  if (!raw) return '';
-  if (/^https?:\/\//i.test(raw)) return raw.replace(/\/+$/, '');
-  return `https://${raw}`;
+  return !!(settings?.appBuilderUrl && settings?.imsOrgId);
 }

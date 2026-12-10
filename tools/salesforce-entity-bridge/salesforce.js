@@ -1,6 +1,8 @@
 /*
  * Salesforce access from the plugin goes through App Builder web actions
  * (browser → Runtime → Salesforce). Runtime holds the Connected App secrets.
+ * Authoring calls carry the author's IMS token; Runtime rejects them unless
+ * the author belongs to `settings.imsOrgId` and that org is allowlisted.
  */
 
 function trimSlash(url) {
@@ -19,9 +21,15 @@ function actionUrl(base, name) {
 
 async function callAction(settings, name, body = {}, { signal } = {}) {
   const url = actionUrl(settings.appBuilderUrl, name);
+  if (!settings.token) throw new Error('Sign in to da.live again: no IMS token is available.');
+  if (!settings.imsOrgId) throw new Error('Set the IMS org ID in Settings.');
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.token}`,
+      'x-gw-ims-org-id': settings.imsOrgId,
+    },
     body: JSON.stringify(body),
     signal,
   });
@@ -31,6 +39,9 @@ async function callAction(settings, name, body = {}, { signal } = {}) {
     payload = text ? JSON.parse(text) : null;
   } catch {
     payload = { error: text };
+  }
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error(`App Builder refused your sign-in (${resp.status}). Check the IMS org ID in Settings and that your Adobe ID belongs to it.`);
   }
   if (!resp.ok || payload?.status === 'failure') {
     const message = payload?.error

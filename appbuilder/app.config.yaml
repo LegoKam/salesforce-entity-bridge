@@ -5,72 +5,68 @@ application:
       salesforce-entity-bridge:
         license: Apache-2.0
         actions:
+          # Authoring endpoints: IMS token required, caller's org must be allowlisted.
           entities:
             function: actions/entities/index.js
             web: 'yes'
-            runtime: nodejs:18
+            runtime: nodejs:20
             inputs:
-              LOG_LEVEL: debug
+              LOG_LEVEL: info
+              ALLOWED_IMS_ORG_IDS: $ALLOWED_IMS_ORG_IDS
               SALESFORCE_INSTANCE_URL: $SALESFORCE_INSTANCE_URL
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET
               SALESFORCE_TOKEN_URL: $SALESFORCE_TOKEN_URL
               SALESFORCE_REFRESH_TOKEN: $SALESFORCE_REFRESH_TOKEN
-              SALESFORCE_OAUTH_SCOPE: $SALESFORCE_OAUTH_SCOPE
               SALESFORCE_API_VERSION: $SALESFORCE_API_VERSION
               SALESFORCE_OBJECT_NAME: $SALESFORCE_OBJECT_NAME
-              SALESFORCE_AUTHORIZATION_URL: $SALESFORCE_AUTHORIZATION_URL
-              SALESFORCE_CALLBACK_URL: $SALESFORCE_CALLBACK_URL
-              SALESFORCE_OAUTH_STATE: $SALESFORCE_OAUTH_STATE
             annotations:
-              require-adobe-auth: false
+              require-adobe-auth: true
               final: true
           describe:
             function: actions/describe/index.js
             web: 'yes'
-            runtime: nodejs:18
+            runtime: nodejs:20
             inputs:
-              LOG_LEVEL: debug
+              LOG_LEVEL: info
+              ALLOWED_IMS_ORG_IDS: $ALLOWED_IMS_ORG_IDS
               SALESFORCE_INSTANCE_URL: $SALESFORCE_INSTANCE_URL
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET
               SALESFORCE_TOKEN_URL: $SALESFORCE_TOKEN_URL
               SALESFORCE_REFRESH_TOKEN: $SALESFORCE_REFRESH_TOKEN
-              SALESFORCE_OAUTH_SCOPE: $SALESFORCE_OAUTH_SCOPE
               SALESFORCE_API_VERSION: $SALESFORCE_API_VERSION
               SALESFORCE_OBJECT_NAME: $SALESFORCE_OBJECT_NAME
-              SALESFORCE_AUTHORIZATION_URL: $SALESFORCE_AUTHORIZATION_URL
-              SALESFORCE_CALLBACK_URL: $SALESFORCE_CALLBACK_URL
-              SALESFORCE_OAUTH_STATE: $SALESFORCE_OAUTH_STATE
             annotations:
-              require-adobe-auth: false
+              require-adobe-auth: true
               final: true
+          # Public site visitors: allowlisted by the published form definition,
+          # honeypot + timing check, and a per-IP rate limit.
           submit:
             function: actions/submit/index.js
             web: 'yes'
-            runtime: nodejs:18
+            runtime: nodejs:20
             inputs:
-              LOG_LEVEL: debug
+              LOG_LEVEL: info
+              ALLOWED_FORM_ORIGINS: $ALLOWED_FORM_ORIGINS
+              SUBMIT_RATE_LIMIT: $SUBMIT_RATE_LIMIT
+              SUBMIT_RATE_WINDOW_SECONDS: $SUBMIT_RATE_WINDOW_SECONDS
               SALESFORCE_INSTANCE_URL: $SALESFORCE_INSTANCE_URL
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET
               SALESFORCE_TOKEN_URL: $SALESFORCE_TOKEN_URL
               SALESFORCE_REFRESH_TOKEN: $SALESFORCE_REFRESH_TOKEN
-              SALESFORCE_OAUTH_SCOPE: $SALESFORCE_OAUTH_SCOPE
               SALESFORCE_API_VERSION: $SALESFORCE_API_VERSION
-              SALESFORCE_OBJECT_NAME: $SALESFORCE_OBJECT_NAME
-              SALESFORCE_AUTHORIZATION_URL: $SALESFORCE_AUTHORIZATION_URL
-              SALESFORCE_CALLBACK_URL: $SALESFORCE_CALLBACK_URL
-              SALESFORCE_OAUTH_STATE: $SALESFORCE_OAUTH_STATE
             annotations:
               require-adobe-auth: false
               final: true
+          # Salesforce redirects the admin's browser here; protected by OAuth state.
           oauth-callback:
             function: actions/oauth-callback/index.js
             web: 'yes'
-            runtime: nodejs:18
+            runtime: nodejs:20
             inputs:
-              LOG_LEVEL: debug
+              LOG_LEVEL: info
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET
               SALESFORCE_TOKEN_URL: $SALESFORCE_TOKEN_URL
