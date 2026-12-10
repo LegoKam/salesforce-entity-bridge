@@ -121,6 +121,39 @@ describe('form definition allowlist', () => {
   });
 });
 
+describe('option groups and dates', () => {
+  const [def] = extractFormDefinitions(pageHtml({
+    entity: 'Idea',
+    fields: [
+      { name: 'Categories', type: 'checkbox', required: true, options: [{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }] },
+      { name: 'Status', type: 'select', options: [{ value: 'new', label: 'New' }] },
+      { name: 'Due', type: 'date', format: 'DD/MM/YYYY' },
+      { name: 'When', type: 'datetime-local' },
+    ],
+  }));
+
+  it('treats a checkbox with options as a validated multi-value group', () => {
+    const ok = buildRecord(def, { Categories: 'a;b', Status: 'new' });
+    assert.deepEqual(ok.errors, []);
+    assert.deepEqual(ok.record, { Categories: 'a;b', Status: 'new' });
+    assert.deepEqual(buildRecord(def, { Categories: 'a;zzz' }).errors, ['Categories has an unsupported value']);
+    assert.deepEqual(buildRecord(def, { Categories: '' }).errors, ['Categories is required']);
+    assert.deepEqual(buildRecord(def, { Categories: true }).errors, ['Categories has an unsupported value']);
+  });
+
+  it('accepts only ISO dates and normalises date-times to UTC', () => {
+    const ok = buildRecord(def, { Categories: 'a', Due: '2026-12-31', When: '2026-12-10T12:30:00+05:30' });
+    assert.deepEqual(ok.errors, []);
+    assert.equal(ok.record.Due, '2026-12-31');
+    assert.equal(ok.record.When, '2026-12-10T07:00:00.000Z');
+    assert.deepEqual(
+      buildRecord(def, { Categories: 'a', Due: '31/12/2026', When: 'tomorrow' }).errors,
+      ['Due must be a valid date', 'When must be a valid date and time'],
+    );
+    assert.deepEqual(buildRecord(def, { Categories: 'a', Due: '2026-02-30' }).errors, ['Due must be a valid date']);
+  });
+});
+
 describe('POST /submit', () => {
   beforeEach(() => {
     _clearCache();

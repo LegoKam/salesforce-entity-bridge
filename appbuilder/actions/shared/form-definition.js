@@ -121,6 +121,12 @@ async function loadFormDefinitions(url, { fetchImpl = fetch } = {}) {
   return definitions;
 }
 
+function isIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function isEmpty(value) {
   return value === undefined || value === null || value === '' || value === false;
 }
@@ -144,7 +150,12 @@ function buildRecord(definition, submitted) {
       return;
     }
 
-    if (field.type === 'checkbox') {
+    // A checkbox with options is a group submitted as `a;b`, like a multi-select.
+    const multi = field.type === 'select-multiple'
+      || (field.type === 'checkbox' && field.options.length > 0);
+    const toggle = field.type === 'checkbox' && !multi;
+
+    if (toggle) {
       value = value === true || value === 'true' || value === 'on';
     } else if (value !== undefined && value !== null) {
       value = String(value).trim();
@@ -155,8 +166,8 @@ function buildRecord(definition, submitted) {
     }
 
     if (isEmpty(value)) {
-      if (field.required && field.type !== 'checkbox') errors.push(`${field.label} is required`);
-      if (field.type === 'checkbox') record[field.name] = false;
+      if (field.required && !toggle) errors.push(`${field.label} is required`);
+      if (toggle) record[field.name] = false;
       return;
     }
 
@@ -164,8 +175,20 @@ function buildRecord(definition, submitted) {
       errors.push(`${field.label} must be a valid email address`);
       return;
     }
-    if ((field.type === 'select' || field.type === 'select-multiple') && field.options.length) {
-      const picked = field.type === 'select-multiple' ? value.split(';') : [value];
+    if (field.type === 'date' && !isIsoDate(value)) {
+      errors.push(`${field.label} must be a valid date`);
+      return;
+    }
+    if (field.type === 'datetime-local') {
+      const time = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) ? Date.parse(value) : NaN;
+      if (Number.isNaN(time)) {
+        errors.push(`${field.label} must be a valid date and time`);
+        return;
+      }
+      value = new Date(time).toISOString();
+    }
+    if ((field.type === 'select' || multi) && field.options.length) {
+      const picked = multi ? value.split(';') : [value];
       if (!picked.every((v) => field.options.includes(v))) {
         errors.push(`${field.label} has an unsupported value`);
         return;

@@ -29,6 +29,21 @@ export const FIELD_TYPES = {
   anyType: 'text',
 };
 
+/** Control types whose choices the author can edit as value/label pairs. */
+export const OPTION_TYPES = new Set(['checkbox', 'select', 'select-multiple']);
+
+/** Suggested entry formats per date control. Tokens: YYYY MM DD HH mm. */
+export const DATE_FORMATS = {
+  date: ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'DD.MM.YYYY'],
+  'datetime-local': ['DD/MM/YYYY HH:mm', 'MM/DD/YYYY HH:mm', 'YYYY-MM-DD HH:mm'],
+};
+
+/** True when a format has every token its control type needs. */
+export function isValidDateFormat(type, format) {
+  const needed = type === 'datetime-local' ? ['YYYY', 'MM', 'DD', 'HH', 'mm'] : ['YYYY', 'MM', 'DD'];
+  return needed.every((token) => String(format || '').includes(token));
+}
+
 const SKIP_TYPES = new Set(['base64', 'address', 'location', 'complexvalue']);
 
 /**
@@ -94,9 +109,15 @@ export function buildFormDefinition({
       label: f.label || f.name,
       type: f.type || 'text',
       required: !!f.required,
-      options: (f.picklistValues || []).map((p) => (
-        typeof p === 'string' ? { value: p, label: p } : { value: p.value, label: p.label || p.value }
-      )),
+      options: OPTION_TYPES.has(f.type)
+        ? (f.picklistValues || [])
+          .map((p) => (typeof p === 'string' ? { value: p, label: p } : p))
+          .map((p) => ({ value: String(p.value ?? '').trim(), label: String(p.label ?? '').trim() }))
+          .filter((p) => p.value)
+          .map((p) => ({ value: p.value, label: p.label || p.value }))
+        : [],
+      ...(DATE_FORMATS[f.type] && String(f.format || '').trim()
+        ? { format: String(f.format).trim() } : {}),
     })),
   };
 }

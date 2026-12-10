@@ -55,6 +55,7 @@ function parseJsonDefinition(block) {
         name: f.name,
         type: String(f.type || 'text').toLowerCase(),
         required: !!f.required,
+        format: String(f.format || ''),
         picklist: (f.options || f.picklist || []).map((o) => (
           typeof o === 'string'
             ? { value: o, label: o }
@@ -107,9 +108,90 @@ function parseBlock(block) {
   return parseJsonDefinition(block) || parseLegacyRows(block);
 }
 
+const DATE_TOKENS = {
+  YYYY: '(\\d{4})', MM: '(\\d{1,2})', DD: '(\\d{1,2})', HH: '(\\d{1,2})', mm: '(\\d{2})',
+};
+
+/**
+ * Compile an entry format such as `DD/MM/YYYY` or `DD/MM/YYYY HH:mm`.
+ * Returns null when the format lacks the parts the field type needs, in which
+ * case the block falls back to the browser's native picker.
+ */
+function compileDateFormat(format, withTime) {
+  const needed = withTime ? ['YYYY', 'MM', 'DD', 'HH', 'mm'] : ['YYYY', 'MM', 'DD'];
+  if (!format || !needed.every((t) => format.includes(t))) return null;
+  const order = [];
+  const source = format
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/YYYY|MM|DD|HH|mm/g, (token) => {
+      order.push(token);
+      return DATE_TOKENS[token];
+    });
+  const regex = new RegExp(`^${source}$`);
+  return (text) => {
+    const match = String(text).trim().match(regex);
+    if (!match) return null;
+    const parts = {};
+    order.forEach((token, i) => { parts[token] = Number(match[i + 1]); });
+    const date = new Date(parts.YYYY, parts.MM - 1, parts.DD, parts.HH || 0, parts.mm || 0);
+    const real = date.getFullYear() === parts.YYYY && date.getMonth() === parts.MM - 1
+      && date.getDate() === parts.DD && date.getHours() === (parts.HH || 0);
+    if (!real) return null;
+    if (withTime) return date.toISOString();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${parts.YYYY}-${pad(parts.MM)}-${pad(parts.DD)}`;
+  };
+}
+
+function isDateType(field) {
+  return field.type === 'date' || field.type === 'datetime-local';
+}
+
+/**
+ * Build the control for one field.
+ * @returns {{ node: HTMLElement, read: () => (string|boolean), group: boolean }}
+ */
 function createControl(field) {
   const id = `sf-${field.name.replace(/[^A-Za-z0-9_-]/g, '_')}`;
   let control;
+  let read;
+
+  if (field.type === 'checkbox' && field.picklist.length) {
+    // Checkbox group: one box per option, submitted as `a;b` like a multi-select.
+    const group = document.createElement('div');
+    group.className = 'sf-form-options';
+    group.id = id;
+    group.setAttribute('role', 'group');
+    const boxes = field.picklist.map((opt, i) => {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.id = `${id}-${i}`;
+      box.value = opt.value;
+      const label = document.createElement('label');
+      label.htmlFor = box.id;
+      label.textContent = opt.label;
+      const row = document.createElement('div');
+      row.className = 'sf-form-option';
+      row.append(box, label);
+      group.append(row);
+      return box;
+    });
+    const sync = () => {
+      const missing = field.required && !boxes.some((b) => b.checked);
+      boxes[0].setCustomValidity(missing ? 'Select at least one option.' : '');
+    };
+    group.addEventListener('change', sync);
+    sync();
+    return {
+      node: group,
+      group: true,
+      read: () => boxes.filter((b) => b.checked).map((b) => b.value).join(';'),
+      reset: sync,
+    };
+  }
+
+  const parseDate = isDateType(field)
+    ? compileDateFormat(field.format, field.type === 'datetime-local') : null;
 
   if (field.type === 'textarea') {
     control = document.createElement('textarea');
@@ -127,12 +209,33 @@ function createControl(field) {
       option.textContent = opt.label;
       control.append(option);
     });
+    if (control.multiple) {
+      read = () => [...control.selectedOptions].map((o) => o.value).filter(Boolean).join(';');
+    }
   } else if (field.type === 'checkbox') {
     control = document.createElement('input');
     control.type = 'checkbox';
-  } else if (field.type === 'hidden') {
+    read = () => control.checked;
+  } else if (parseDate) {
+    // Author-chosen entry format; Salesforce still receives ISO 8601.
     control = document.createElement('input');
-    control.type = 'hidden';
+    control.type = 'text';
+    control.inputMode = 'numeric';
+    control.autocomplete = 'off';
+    control.placeholder = field.format;
+    control.addEventListener('input', () => {
+      const bad = control.value.trim() && !parseDate(control.value);
+      control.setCustomValidity(bad ? `Enter a valid date as ${field.format}.` : '');
+    });
+    read = () => (control.value.trim() ? parseDate(control.value) || '' : '');
+  } else if (field.type === 'datetime-local') {
+    control = document.createElement('input');
+    control.type = 'datetime-local';
+    // The picker has no time zone; send the visitor's local time as UTC ISO.
+    read = () => {
+      const date = control.value ? new Date(control.value) : null;
+      return date && !Number.isNaN(date.getTime()) ? date.toISOString() : '';
+    };
   } else {
     control = document.createElement('input');
     control.type = field.type || 'text';
@@ -141,19 +244,7 @@ function createControl(field) {
   control.id = id;
   control.name = field.name;
   if (field.required && field.type !== 'checkbox') control.required = true;
-  if (control.placeholder === undefined && field.type !== 'checkbox' && field.type !== 'select'
-    && field.type !== 'select-multiple' && field.type !== 'hidden') {
-    control.placeholder = field.label;
-  }
-  return control;
-}
-
-function readValue(control) {
-  if (control.type === 'checkbox') return control.checked;
-  if (control.multiple) {
-    return [...control.selectedOptions].map((o) => o.value).filter(Boolean).join(';');
-  }
-  return control.value;
+  return { node: control, group: false, read: read || (() => control.value) };
 }
 
 function setStatus(el, type, message) {
@@ -220,8 +311,11 @@ export default function decorate(block) {
   const grid = document.createElement('div');
   grid.className = 'sf-form-grid';
 
+  const controls = [];
   def.fields.forEach((field) => {
-    const control = createControl(field);
+    const built = createControl(field);
+    const control = built.node;
+    controls.push({ field, built });
     if (field.type === 'hidden') {
       form.append(control);
       return;
@@ -230,8 +324,15 @@ export default function decorate(block) {
     wrap.className = `sf-form-field sf-form-field-${field.type}`;
     if (field.type === 'textarea') wrap.classList.add('sf-form-field-wide');
 
-    const label = document.createElement('label');
-    label.htmlFor = control.id;
+    const label = document.createElement(built.group ? 'span' : 'label');
+    label.className = 'sf-form-label';
+    if (built.group) {
+      label.id = `${control.id}-label`;
+      control.setAttribute('aria-labelledby', label.id);
+      wrap.classList.add('sf-form-field-wide');
+    } else {
+      label.htmlFor = control.id;
+    }
     label.textContent = field.label;
     if (field.required) {
       const req = document.createElement('abbr');
@@ -240,7 +341,7 @@ export default function decorate(block) {
       label.append(req);
     }
 
-    if (field.type === 'checkbox') {
+    if (field.type === 'checkbox' && !built.group) {
       wrap.classList.add('sf-form-field-check');
       wrap.append(control, label);
     } else {
@@ -288,11 +389,8 @@ export default function decorate(block) {
       return;
     }
 
-    const fieldNames = new Set(def.fields.map((f) => f.name));
     const values = {};
-    form.querySelectorAll('[name]').forEach((control) => {
-      if (fieldNames.has(control.name)) values[control.name] = readValue(control);
-    });
+    controls.forEach(({ field, built }) => { values[field.name] = built.read(); });
     const payload = {
       form: { url: `${window.location.origin}${window.location.pathname}`, index: Math.max(formIndex, 0) },
       entity: def.entity,
@@ -327,6 +425,7 @@ export default function decorate(block) {
         data?.id ? `Created ${def.entity} ${data.id}` : (data?.message || 'Submitted successfully.'),
       );
       form.reset();
+      controls.forEach(({ built }) => built.reset?.());
     } catch (error) {
       setStatus(status, 'error', error.message);
     } finally {

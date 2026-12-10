@@ -12,9 +12,12 @@ import {
   testConnection,
 } from './salesforce.js';
 import {
+  DATE_FORMATS,
   FIELD_TYPES,
+  OPTION_TYPES,
   buildFormBlockHtml,
   formSummary,
+  isValidDateFormat,
   selectableFields,
 } from './form-builder.js';
 
@@ -133,6 +136,9 @@ function setStatus(node, message = '', type = 'info') {
     return state.fields.filter((f) => state.selected.has(f.name));
   }
 
+  // The editors re-render the list they are rendered by, so these functions
+  // reference each other; function declarations are hoisted.
+  /* eslint-disable no-use-before-define */
   function moveField(name, delta) {
     const order = visibleFields();
     const viewIndex = order.findIndex((f) => f.name === name);
@@ -148,6 +154,102 @@ function setStatus(node, message = '', type = 'info') {
     state.fields = copy;
     renderFields();
   }
+
+  /** Copy a described field so edits to its options do not touch the source list. */
+  function selectable(f) {
+    return { ...f, picklistValues: (f.picklistValues || []).map((p) => ({ ...p })) };
+  }
+
+  /** Value/label editor for checkbox, select and select-multiple fields. */
+  function optionsEditor(selected) {
+    if (!Array.isArray(selected.picklistValues)) selected.picklistValues = [];
+    const options = selected.picklistValues;
+    const rows = options.map((option, i) => el(
+      'div',
+      { class: 'option-row' },
+      el('input', {
+        type: 'text',
+        value: option.value,
+        placeholder: 'Value (sent to Salesforce)',
+        'aria-label': `${selected.label} option ${i + 1} value`,
+        oninput: (e) => { option.value = e.target.value; },
+      }),
+      el('input', {
+        type: 'text',
+        value: option.label,
+        placeholder: 'Label (shown to visitors)',
+        'aria-label': `${selected.label} option ${i + 1} label`,
+        oninput: (e) => { option.label = e.target.value; },
+      }),
+      el('button', {
+        type: 'button',
+        class: 'quiet',
+        title: 'Remove option',
+        'aria-label': `Remove option ${i + 1}`,
+        onclick: () => {
+          options.splice(i, 1);
+          renderFields();
+        },
+      }, '✕'),
+    ));
+    const hint = selected.type === 'checkbox'
+      ? 'With options this renders a checkbox group. With none it is a single on/off box.'
+      : 'Value is sent to Salesforce; label is shown to visitors.';
+    return el(
+      'div',
+      { class: 'field-extras' },
+      el('span', { class: 'field-label' }, 'Options'),
+      ...rows,
+      el('button', {
+        type: 'button',
+        class: 'quiet',
+        onclick: () => {
+          options.push({ value: '', label: '' });
+          renderFields();
+          fieldList.querySelector(`[data-field="${selected.name}"] .option-row:last-of-type input`)?.focus();
+        },
+      }, '+ Add option'),
+      el('span', { class: 'hint' }, hint),
+    );
+  }
+
+  /** Entry format for date and datetime-local fields. */
+  function formatEditor(selected) {
+    const listId = `formats-${selected.type}`;
+    const warning = el('span', { class: 'hint', hidden: true }, `Needs ${selected.type === 'date' ? 'YYYY, MM and DD' : 'YYYY, MM, DD, HH and mm'}; the browser picker will be used instead.`);
+    const check = () => {
+      warning.hidden = !selected.format || isValidDateFormat(selected.type, selected.format);
+    };
+    check();
+    return el(
+      'div',
+      { class: 'field-extras' },
+      el('span', { class: 'field-label' }, 'Format'),
+      el('input', {
+        type: 'text',
+        list: listId,
+        value: selected.format || '',
+        placeholder: 'Browser date picker (default)',
+        spellcheck: 'false',
+        'aria-label': `${selected.label} format`,
+        oninput: (e) => {
+          selected.format = e.target.value.trim();
+          check();
+        },
+      }),
+      el('datalist', { id: listId }, ...DATE_FORMATS[selected.type].map((v) => el('option', { value: v }))),
+      warning,
+      el('span', { class: 'hint' }, 'How visitors type the value. Tokens: YYYY MM DD HH mm. Salesforce always receives ISO 8601.'),
+    );
+  }
+
+  function fieldExtras(selected) {
+    if (OPTION_TYPES.has(selected.type)) return optionsEditor(selected);
+    if (DATE_FORMATS[selected.type]) return formatEditor(selected);
+    return null;
+  }
+
+  /* eslint-enable no-use-before-define */
 
   function renderFields() {
     const visible = visibleFields();
@@ -167,6 +269,7 @@ function setStatus(node, message = '', type = 'info') {
             if (!current) return;
             current.type = e.target.value;
             state.selected.set(f.name, current);
+            renderFields();
           },
         },
         ...TYPE_OPTIONS.map((t) => el(
@@ -193,7 +296,7 @@ function setStatus(node, message = '', type = 'info') {
       }, '↓');
       return el(
         'li',
-        {},
+        { 'data-field': f.name },
         el(
           'label',
           {},
@@ -203,7 +306,7 @@ function setStatus(node, message = '', type = 'info') {
             onchange: (e) => {
               if (e.target.checked) {
                 state.selected.set(f.name, {
-                  ...f,
+                  ...selectable(f),
                   type: selected?.type || f.type,
                   required: f.required,
                 });
@@ -226,6 +329,7 @@ function setStatus(node, message = '', type = 'info') {
           ),
         ),
         el('div', { class: 'field-controls' }, typeSelect, moveUp, moveDown),
+        selected ? fieldExtras(selected) : null,
       );
     }));
     renderConfigured();
@@ -278,7 +382,7 @@ function setStatus(node, message = '', type = 'info') {
       state.fields = selectableFields(described.fields);
       // Pre-select required fields
       state.fields.filter((f) => f.required).forEach((f) => {
-        state.selected.set(f.name, { ...f });
+        state.selected.set(f.name, selectable(f));
       });
       renderFields();
       setStatus(
@@ -420,13 +524,13 @@ function setStatus(node, message = '', type = 'info') {
   buildBtn.addEventListener('click', buildForm);
   selectRequiredBtn.addEventListener('click', () => {
     state.fields.filter((f) => f.required).forEach((f) => {
-      state.selected.set(f.name, { ...(state.selected.get(f.name) || f) });
+      state.selected.set(f.name, state.selected.get(f.name) || selectable(f));
     });
     renderFields();
   });
   selectAllBtn.addEventListener('click', () => {
     state.fields.forEach((f) => {
-      state.selected.set(f.name, { ...(state.selected.get(f.name) || f) });
+      state.selected.set(f.name, state.selected.get(f.name) || selectable(f));
     });
     renderFields();
   });

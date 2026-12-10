@@ -56,13 +56,15 @@
   gap: 12px;
 }
 
-.sf-form label {
+.sf-form label,
+.sf-form .sf-form-label {
   font-size: var(--body-font-size-s);
   font-weight: 500;
   color: var(--text-color);
 }
 
-.sf-form label abbr {
+.sf-form label abbr,
+.sf-form .sf-form-label abbr {
   text-decoration: none;
   color: var(--link-color);
 }
@@ -100,6 +102,22 @@
   height: 20px;
   margin: 0;
   accent-color: var(--link-color);
+}
+
+.sf-form .sf-form-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.sf-form .sf-form-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sf-form .sf-form-option label {
+  font-weight: 400;
 }
 
 .sf-form .sf-form-actions {

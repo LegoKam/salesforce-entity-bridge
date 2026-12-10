@@ -216,6 +216,10 @@ button.quiet.is-active {
   border-radius: var(--radius);
 }
 
+.field-list {
+  max-height: min(60vh, 520px);
+}
+
 .entity-list:empty,
 .field-list:empty {
   display: none;
@@ -225,6 +229,7 @@ button.quiet.is-active {
 .field-list li {
   display: flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
@@ -339,4 +344,31 @@ button.quiet.is-active {
 .secret-mask {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
+}
+
+.field-extras {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.field-extras input {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.option-row {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+}
+
+.option-row input {
+  flex: 1;
+  min-width: 0;
 }

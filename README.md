@@ -36,6 +36,11 @@ Open **Settings** and enter the App Builder base URL and the IMS org ID of the A
 
 ![Lead selected — Fields step with Show selected and ↑↓ order](docs/screenshots/03-build-form-ready.png)
 
+Selected fields show extra settings under the row, depending on the HTML type:
+
+- **checkbox, select, select-multiple** — an **Options** editor of value/label pairs, pre-filled from the Salesforce picklist. The value is sent to Salesforce; the label is what visitors see. A checkbox with options renders as a checkbox group (submitted as `a;b`, like a multi-select); with no options it is a single on/off box.
+- **date, datetime-local** — a **Format** such as `DD/MM/YYYY` or `DD/MM/YYYY HH:mm` (tokens `YYYY MM DD HH mm`). Visitors type the value in that format; leave it blank for the browser's date picker. Salesforce always receives ISO 8601, and date-times are sent in UTC from the visitor's local time.
+
 ### 4. Insert an Edge Delivery `sf-form` block
 
 **Insert at cursor** writes a DA authoring table whose first row is the block name `sf-form`. The body cell holds JSON (`entity`, `title`, `submit`, `fields`). In **Content** view:
