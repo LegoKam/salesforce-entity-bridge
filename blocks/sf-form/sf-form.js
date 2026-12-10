@@ -440,10 +440,20 @@ export default function decorate(block) {
   let verifyMessage = false; // the status line is showing a verification error
   const syncSubmit = () => { submit.disabled = busy || !verified; };
   let captchaReady = null;
+  let widget = null;
+  let spent = false; // submitted successfully: the widget is put away until the form is used again
   if (siteKey) {
-    const widget = document.createElement('div');
+    widget = document.createElement('div');
     widget.className = 'sf-form-captcha';
     form.append(widget);
+    // A token works once. After a successful submission the check is not run
+    // again until the visitor starts filling in the form for another one.
+    form.addEventListener('input', async () => {
+      if (!spent) return;
+      spent = false;
+      widget.hidden = false;
+      (await captchaReady)?.reset();
+    });
     captchaReady = renderTurnstile(widget, siteKey, (token, code) => {
       verified = !!token;
       syncSubmit();
@@ -526,12 +536,18 @@ export default function decorate(block) {
       setStatus(status, 'success', data?.message || 'Thank you. Your submission was received.');
       form.reset();
       controls.forEach(({ built }) => built.reset?.());
+      if (captcha) {
+        // Done: put the widget away rather than running the check again.
+        spent = true;
+        verified = false;
+        widget.hidden = true;
+      }
     } catch (error) {
       setStatus(status, 'error', error.message);
-    } finally {
-      // A token works once: run the check again before the next submission.
-      busy = false;
+      // The token is used up; check again so the visitor can retry.
       captcha?.reset();
+    } finally {
+      busy = false;
       syncSubmit();
     }
   });
