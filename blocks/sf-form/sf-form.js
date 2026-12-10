@@ -255,6 +255,7 @@ export default function decorate(block) {
   actions.className = 'sf-form-actions';
   const submit = document.createElement('button');
   submit.type = 'submit';
+  submit.className = 'button primary';
   submit.textContent = def.submitLabel || 'Submit';
   actions.append(submit);
   const siteKey = def.turnstileSiteKey || getMetadata('turnstile-site-key');
