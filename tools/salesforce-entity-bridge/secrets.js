@@ -15,6 +15,7 @@ export const KEYS = {
   appBuilderUrl: 'sf.app-builder-url',
   imsOrgId: 'sf.ims-org-id',
   turnstileSiteKey: 'sf.turnstile-site-key',
+  entities: 'sf.entities',
 };
 
 /** Rows written by earlier versions; removed on the next save. */
@@ -174,6 +175,14 @@ export async function saveSettings({ org, token, settings }) {
   });
   if (!resp.ok) throw httpError('save', resp);
   return readSettings(next);
+}
+
+/** Parse the comma-separated entity setting, e.g. "Lead, Account". */
+export function parseEntityList(value) {
+  return [...new Set(String(value || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean))];
 }
 
 export function isConfigured(settings) {

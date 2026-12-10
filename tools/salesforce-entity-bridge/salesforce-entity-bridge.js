@@ -3,6 +3,7 @@ import DA_SDK from 'https://da.live/nx/utils/sdk.js';
 import {
   isConfigured,
   loadSettings,
+  parseEntityList,
   saveSettings,
 } from './secrets.js';
 import {
@@ -60,6 +61,7 @@ function setStatus(node, message = '', type = 'info') {
       appBuilderUrl: '',
       imsOrgId: '',
       turnstileSiteKey: '',
+      entities: '',
     },
     entities: [],
     entityFilter: '',
@@ -421,10 +423,15 @@ function setStatus(node, message = '', type = 'info') {
         { signal: state.controller.signal },
       );
       renderEntities();
+      const loaded = state.entities.flatMap((e) => [e.name.toLowerCase(), e.label.toLowerCase()]);
+      const missing = parseEntityList(state.settings.entities)
+        .filter((name) => !loaded.includes(name.toLowerCase()));
       setStatus(
         status,
-        `Loaded ${state.entities.length} createable entities.`,
-        'success',
+        missing.length
+          ? `Loaded ${state.entities.length} of the entities in Settings. Not found or not createable: ${missing.join(', ')}.`
+          : `Loaded ${state.entities.length} createable entities.`,
+        missing.length ? 'error' : 'success',
       );
     } catch (error) {
       if (error.name === 'AbortError') setStatus(status, 'Stopped.');
@@ -610,6 +617,12 @@ function setStatus(node, message = '', type = 'info') {
     spellcheck: 'false',
     placeholder: '0x4AAAAAAA…',
   });
+  const entitiesInput = el('input', {
+    type: 'text',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    placeholder: 'Lead, Account',
+  });
   const appBuilderInput = el('input', {
     type: 'url',
     autocomplete: 'off',
@@ -625,6 +638,7 @@ function setStatus(node, message = '', type = 'info') {
     appBuilderInput.value = settings.appBuilderUrl;
     imsOrgInput.value = settings.imsOrgId;
     turnstileInput.value = settings.turnstileSiteKey || '';
+    entitiesInput.value = settings.entities || '';
     if (settings.legacySecrets) {
       setStatus(
         settingsStatus,
@@ -639,6 +653,7 @@ function setStatus(node, message = '', type = 'info') {
       appBuilderUrl: appBuilderInput.value.trim().replace(/\/+$/, ''),
       imsOrgId: imsOrgInput.value.trim(),
       turnstileSiteKey: turnstileInput.value.trim(),
+      entities: parseEntityList(entitiesInput.value).join(', '),
     };
   }
 
@@ -727,6 +742,7 @@ function setStatus(node, message = '', type = 'info') {
       field('App Builder base URL', appBuilderInput, el('span', { class: 'hint' }, 'Package URL that exposes /entities, /describe, and /submit')),
       field('IMS org ID', imsOrgInput, el('span', { class: 'hint' }, 'The Adobe org that owns the App Builder project. Authors must belong to it.')),
       field('Turnstile site key', turnstileInput, el('span', { class: 'hint' }, 'Public Cloudflare Turnstile key added to new forms. The secret key goes in the App Builder .env.')),
+      field('Entities', entitiesInput, el('span', { class: 'hint' }, 'Comma-separated API names or labels to offer, e.g. Lead, Account. Leave blank to load every createable entity.')),
       el('div', { class: 'actions' }, saveBtn, testBtn),
       settingsStatus,
     ),

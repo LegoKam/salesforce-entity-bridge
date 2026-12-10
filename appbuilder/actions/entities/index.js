@@ -6,6 +6,7 @@ const {
   optionsResponse,
   methodOf,
   imsOrgAllowed,
+  parseJsonBody,
 } = require('../shared/utils');
 
 /**
@@ -36,8 +37,16 @@ async function main(params) {
   try {
     const { objectName: defaultObject } = credentials(params);
     const data = await sfFetch(params, '/sobjects');
+    const { only } = parseJsonBody(params);
+    const wanted = (Array.isArray(only) ? only : [])
+      .slice(0, 200)
+      .map((name) => String(name).trim().toLowerCase())
+      .filter(Boolean);
     let entities = (data.sobjects || [])
       .filter((s) => s.createable && s.queryable && !s.deprecatedAndHidden)
+      .filter((s) => !wanted.length
+        || wanted.includes(String(s.name).toLowerCase())
+        || wanted.includes(String(s.label).toLowerCase()))
       .map((s) => ({
         name: s.name,
         label: s.label,

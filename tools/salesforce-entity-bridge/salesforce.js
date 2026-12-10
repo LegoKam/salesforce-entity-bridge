@@ -5,6 +5,8 @@
  * the author belongs to `settings.imsOrgId` and that org is allowlisted.
  */
 
+import { parseEntityList } from './secrets.js';
+
 function trimSlash(url) {
   return String(url || '').replace(/\/+$/, '');
 }
@@ -71,8 +73,12 @@ async function callAction(settings, name, body = {}, { signal } = {}) {
  * @returns {Promise<{ name: string, label: string }[]>}
  */
 export async function listEntities(settings, options) {
-  const data = await callAction(settings, 'entities', {}, options);
-  const entities = data?.entities || data?.sobjects || [];
+  const only = parseEntityList(settings.entities);
+  const data = await callAction(settings, 'entities', only.length ? { only } : {}, options);
+  const wanted = only.map((name) => name.toLowerCase());
+  const entities = (data?.entities || data?.sobjects || []).filter((e) => !wanted.length
+    || wanted.includes(String(e.name || e.apiName).toLowerCase())
+    || wanted.includes(String(e.label || '').toLowerCase()));
   return entities
     .map((e) => ({
       name: e.name || e.apiName,

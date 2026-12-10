@@ -207,6 +207,7 @@ In the Connected App, select only **Manage user data via APIs (api)** and **Perf
 | `sf.app-builder-url` | Package base URL ending in `/salesforce-entity-bridge` |
 | `sf.ims-org-id` | IMS org of the App Builder project, e.g. `XXXX@AdobeOrg` |
 | `sf.turnstile-site-key` | Public Cloudflare Turnstile site key (optional) |
+| `sf.entities` | Comma-separated entities to offer, e.g. `Lead, Account` (optional; blank loads every createable entity) |
 
 Saving Settings removes credential rows written by earlier versions (`sf.client-secret`, `sf.refresh-token`, …). If your config ever held them, rotate the Connected App secret and revoke the refresh token in Salesforce.
 
