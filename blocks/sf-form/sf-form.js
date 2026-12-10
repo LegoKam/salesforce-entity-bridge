@@ -272,13 +272,17 @@ function loadTurnstile() {
 }
 
 /**
- * Render a Cloudflare Turnstile widget into `container`.
+ * Render a Cloudflare Turnstile widget into `container`. The widget is shown
+ * and starts its check as soon as it renders, before the visitor submits.
+ *
+ * `onChange(token, errorCode)` runs whenever the check passes (a token), or
+ * is lost, pending again, or failed (an empty token).
  *
  * `token()` resolves with a fresh token, waiting for a challenge that is still
  * running, and resolves with '' if the challenge fails or takes too long.
  * @returns {Promise<{ token: () => Promise<string>, reset: () => void, error: () => string }>}
  */
-async function renderTurnstile(container, siteKey) {
+async function renderTurnstile(container, siteKey, onChange = () => {}) {
   const turnstile = await loadTurnstile();
   if (!turnstile) throw new Error('Turnstile did not load');
 
@@ -289,24 +293,30 @@ async function renderTurnstile(container, siteKey) {
     waiters.forEach((resolve) => resolve(value));
     waiters = [];
   };
+  const lose = () => {
+    current = '';
+    onChange('');
+  };
 
   const widgetId = turnstile.render(container, {
     sitekey: siteKey,
     action: 'sf-form',
-    appearance: 'interaction-only',
+    appearance: 'always',
     retry: 'auto',
     'refresh-expired': 'auto',
     callback: (token) => {
       current = token;
       lastError = '';
       settle(token);
+      onChange(token);
     },
-    'expired-callback': () => { current = ''; },
-    'timeout-callback': () => { current = ''; },
+    'expired-callback': lose,
+    'timeout-callback': lose,
     'error-callback': (code) => {
       current = '';
       lastError = String(code || 'unknown');
       settle('');
+      onChange('', lastError);
       return true; // handled here; Turnstile keeps retrying on its own
     },
   });
@@ -320,7 +330,7 @@ async function renderTurnstile(container, siteKey) {
       });
     },
     reset: () => {
-      current = '';
+      lose();
       turnstile.reset(widgetId);
     },
     error: () => lastError,
@@ -414,21 +424,44 @@ export default function decorate(block) {
   submit.className = 'button primary';
   submit.textContent = def.submitLabel || 'Submit';
   actions.append(submit);
-  const siteKey = def.turnstileSiteKey || getMetadata('turnstile-site-key');
-  let captchaReady = null;
-  if (siteKey) {
-    const widget = document.createElement('div');
-    widget.className = 'sf-form-captcha';
-    form.append(widget);
-    captchaReady = renderTurnstile(widget, siteKey).catch(() => null);
-  }
-  form.append(actions);
 
   const status = document.createElement('p');
   status.className = 'sf-form-status';
   status.hidden = true;
   status.setAttribute('aria-live', 'polite');
-  form.append(status);
+
+  // With Turnstile, Submit stays disabled until the check has passed, and is
+  // disabled again whenever the token is used, expires, or the check fails.
+  const siteKey = def.turnstileSiteKey || getMetadata('turnstile-site-key');
+  const VERIFY_FAILED = 'We could not verify your browser';
+  const VERIFY_HELP = 'Complete the check above if one is shown, or turn off ad blockers and privacy extensions for this page and reload.';
+  let busy = false;
+  let verified = !siteKey;
+  let verifyMessage = false; // the status line is showing a verification error
+  const syncSubmit = () => { submit.disabled = busy || !verified; };
+  let captchaReady = null;
+  if (siteKey) {
+    const widget = document.createElement('div');
+    widget.className = 'sf-form-captcha';
+    form.append(widget);
+    captchaReady = renderTurnstile(widget, siteKey, (token, code) => {
+      verified = !!token;
+      syncSubmit();
+      if (code) {
+        verifyMessage = true;
+        setStatus(status, 'error', `${VERIFY_FAILED} (Cloudflare error ${code}). ${VERIFY_HELP}`);
+      } else if (token && verifyMessage) {
+        verifyMessage = false;
+        status.hidden = true;
+      }
+    }).catch(() => {
+      verifyMessage = true;
+      setStatus(status, 'error', `The verification check did not load, so this form cannot be submitted. ${VERIFY_HELP}`);
+      return null;
+    });
+  }
+  syncSubmit();
+  form.append(actions, status);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -443,22 +476,20 @@ export default function decorate(block) {
     }
     if (!form.reportValidity()) return;
 
-    submit.disabled = true;
+    busy = true;
+    syncSubmit();
     let captcha = null;
     let turnstileToken = '';
     if (captchaReady) {
-      setStatus(status, 'info', 'Checking you are human…');
+      // Submit is only enabled once verified, so the token is normally ready.
       captcha = await captchaReady;
       turnstileToken = captcha ? await captcha.token() : '';
       if (!turnstileToken) {
         const code = captcha?.error();
-        setStatus(
-          status,
-          'error',
-          `We could not verify your browser${code ? ` (Cloudflare error ${code})` : ''}. `
-          + 'Complete the check below if one is shown, or turn off ad blockers and privacy extensions for this page, then submit again.',
-        );
-        submit.disabled = false;
+        verifyMessage = true;
+        setStatus(status, 'error', `${VERIFY_FAILED}${code ? ` (Cloudflare error ${code})` : ''}. ${VERIFY_HELP}`);
+        busy = false;
+        syncSubmit();
         return;
       }
     }
@@ -498,8 +529,10 @@ export default function decorate(block) {
     } catch (error) {
       setStatus(status, 'error', error.message);
     } finally {
+      // A token works once: run the check again before the next submission.
+      busy = false;
       captcha?.reset();
-      submit.disabled = false;
+      syncSubmit();
     }
   });
 

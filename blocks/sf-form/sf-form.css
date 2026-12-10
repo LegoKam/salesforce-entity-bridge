@@ -120,6 +120,11 @@
   font-weight: 400;
 }
 
+/* Reserve the Turnstile widget's height so the button does not jump. */
+.sf-form .sf-form-captcha {
+  min-height: 65px;
+}
+
 .sf-form .sf-form-actions {
   display: flex;
   gap: 12px;
