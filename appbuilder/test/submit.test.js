@@ -1,3 +1,4 @@
+/* eslint-disable no-underscore-dangle, global-require, import/extensions */
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { main } = require('../actions/submit/index.js');
@@ -8,17 +9,24 @@ const {
   _clearCache,
 } = require('../actions/shared/form-definition');
 const rateLimit = require('../actions/shared/rate-limit');
-const { imsOrgAllowed } = require('../actions/shared/utils');
+const { imsOrgAllowed, parseJsonBody } = require('../actions/shared/utils');
+const { allowedEntities, matchEntity } = require('../actions/shared/salesforce');
 
 const ORIGINS = 'https://*--site--org.aem.page,https://*--site--org.aem.live';
 
 const DEFINITION = {
   entity: 'Lead',
   fields: [
-    { name: 'LastName', label: 'Last Name', type: 'text', required: true },
-    { name: 'Company', label: 'Company', type: 'text', required: true },
+    {
+      name: 'LastName', label: 'Last Name', type: 'text', required: true,
+    },
+    {
+      name: 'Company', label: 'Company', type: 'text', required: true,
+    },
     { name: 'Email', label: 'Email', type: 'email' },
-    { name: 'LeadSource', label: 'Source', type: 'select', options: ['Web', 'Phone'] },
+    {
+      name: 'LeadSource', label: 'Source', type: 'select', options: ['Web', 'Phone'],
+    },
     { name: 'HasOptedOutOfEmail', label: 'Opt out', type: 'checkbox' },
     { name: 'OwnerId', label: 'Owner', type: 'text' },
   ],
@@ -52,6 +60,8 @@ const CONFIG = {
   SALESFORCE_TOKEN_URL: 'https://example.my.salesforce.com/services/oauth2/token',
   SALESFORCE_INSTANCE_URL: 'https://example.my.salesforce.com',
   ALLOWED_FORM_ORIGINS: ORIGINS,
+  ALLOWED_ENTITIES: 'Lead',
+  ALLOW_INSECURE_SUBMIT: 'true',
   LOG_LEVEL: 'error',
 };
 
@@ -125,7 +135,9 @@ describe('option groups and dates', () => {
   const [def] = extractFormDefinitions(pageHtml({
     entity: 'Idea',
     fields: [
-      { name: 'Categories', type: 'checkbox', required: true, options: [{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }] },
+      {
+        name: 'Categories', type: 'checkbox', required: true, options: [{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }],
+      },
       { name: 'Status', type: 'select', options: [{ value: 'new', label: 'New' }] },
       { name: 'Due', type: 'date', format: 'DD/MM/YYYY' },
       { name: 'When', type: 'datetime-local' },
@@ -279,6 +291,123 @@ describe('POST /submit', () => {
   });
 });
 
+describe('submit hardening', () => {
+  beforeEach(() => {
+    _clearCache();
+    rateLimit._resetMemory();
+  });
+
+  const deps = (extra = {}) => ({
+    fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+    store: memoryStore(),
+    createRecord: async () => ({ id: '00Q1' }),
+    ...extra,
+  });
+
+  it('refuses entities outside ALLOWED_ENTITIES even when the page defines them', async () => {
+    const lead = { ...DEFINITION, entity: 'Contact' };
+    const res = await main(request(validBody({ entity: 'Contact' })), deps({
+      fetchImpl: fakeFetch(pageHtml(lead)),
+      createRecord: async () => assert.fail('should not create'),
+    }));
+    assert.equal(res.statusCode, 403);
+  });
+
+  it('does not return the Salesforce record id to visitors', async () => {
+    const res = await main(request(validBody()), deps());
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.id, undefined);
+  });
+
+  it('refuses to run without Turnstile unless ALLOW_INSECURE_SUBMIT is true', async () => {
+    const res = await main({ ...request(validBody()), ALLOW_INSECURE_SUBMIT: '' }, deps());
+    assert.equal(res.statusCode, 500);
+  });
+
+  it('rejects a browser Origin outside the allowlist or not matching the form', async () => {
+    const withOrigin = (origin) => {
+      const r = request(validBody());
+      r.__ow_headers.origin = origin;
+      return r;
+    };
+    assert.equal((await main(withOrigin('https://evil.example'), deps())).statusCode, 403);
+    assert.equal((await main(withOrigin('https://other--site--org.aem.live'), deps())).statusCode, 403);
+    assert.equal((await main(withOrigin('https://main--site--org.aem.live'), deps())).statusCode, 201);
+  });
+
+  it('finds the right form when the ordinal points at another entity', async () => {
+    const contact = { ...DEFINITION, entity: 'Contact' };
+    const res = await main(request(validBody({ form: { url: 'https://main--site--org.aem.live/contact', index: 0 } })), deps({
+      fetchImpl: fakeFetch(pageHtml(contact, DEFINITION)),
+    }));
+    assert.equal(res.statusCode, 201);
+  });
+
+  it('bounds the definition cache and remembers misses briefly', async () => {
+    const calls = [];
+    const missing = async (url) => { calls.push(url); return { ok: false, status: 404 }; };
+    const { loadFormDefinitions } = require('../actions/shared/form-definition');
+    await assert.rejects(loadFormDefinitions('https://a--site--org.aem.live/x.plain.html', { fetchImpl: missing }));
+    await assert.rejects(loadFormDefinitions('https://a--site--org.aem.live/x.plain.html', { fetchImpl: missing }));
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe('Salesforce helpers', () => {
+  it('limits entities to ALLOWED_ENTITIES, falling back to the default object', () => {
+    assert.deepEqual(allowedEntities({ ALLOWED_ENTITIES: 'Lead, Contact' }), ['Lead', 'Contact']);
+    assert.deepEqual(allowedEntities({ SALESFORCE_OBJECT_NAME: 'Lead' }), ['Lead']);
+    assert.deepEqual(allowedEntities({}), []);
+    assert.equal(matchEntity({ ALLOWED_ENTITIES: 'Lead' }, 'lead'), 'Lead');
+    assert.equal(matchEntity({ ALLOWED_ENTITIES: 'Lead' }, 'User'), '');
+  });
+
+  it('never lets the request body override deployed inputs', () => {
+    const merged = parseJsonBody({
+      SALESFORCE_TOKEN_URL: 'https://good.example',
+      __ow_body: JSON.stringify({ SALESFORCE_TOKEN_URL: 'https://evil.example', entity: 'Lead' }),
+    });
+    assert.equal(merged.SALESFORCE_TOKEN_URL, 'https://good.example');
+    assert.equal(merged.entity, 'Lead');
+  });
+
+  it('reuses the access token and refreshes once on 401', async () => {
+    const sf = require('../actions/shared/salesforce');
+    sf._clearTokenCache();
+    const config = {
+      SALESFORCE_CONSUMER_KEY: 'k',
+      SALESFORCE_CONSUMER_SECRET: 's',
+      SALESFORCE_REFRESH_TOKEN: 'r',
+      SALESFORCE_TOKEN_URL: 'https://example.my.salesforce.com/services/oauth2/token',
+      SALESFORCE_INSTANCE_URL: 'https://example.my.salesforce.com',
+    };
+    const original = global.fetch;
+    const calls = [];
+    let expired = true;
+    global.fetch = async (url) => {
+      calls.push(url);
+      if (url.endsWith('/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: `t${calls.length}` }) };
+      }
+      if (expired) {
+        expired = false;
+        return { ok: false, status: 401, text: async () => '[]' };
+      }
+      return { ok: true, status: 200, text: async () => '{"ok":true}' };
+    };
+    try {
+      assert.deepEqual(await sf.sfFetch(config, '/sobjects'), { ok: true });
+      await sf.sfFetch(config, '/sobjects');
+      // token, 401, token again, retry, then a cached-token call
+      assert.equal(calls.filter((u) => u.endsWith('/token')).length, 2);
+      assert.equal(calls.length, 5);
+    } finally {
+      global.fetch = original;
+      sf._clearTokenCache();
+    }
+  });
+});
+
 describe('Cloudflare Turnstile', () => {
   beforeEach(() => {
     _clearCache();
@@ -309,7 +438,9 @@ describe('Cloudflare Turnstile', () => {
     assert.equal(calls[0].body.get('response'), 'tok');
     assert.equal(calls[0].body.get('remoteip'), '203.0.113.7');
 
-    const expect = { secret: 'sec', token: 'tok', expectedAction: 'sf-form', expectedHostname: 'main--site--org.aem.live' };
+    const expect = {
+      secret: 'sec', token: 'tok', expectedAction: 'sf-form', expectedHostname: 'main--site--org.aem.live',
+    };
     const wrongHost = await verifyTurnstile({
       ...expect, fetchImpl: siteverify({ success: true, action: 'sf-form', hostname: 'evil.com' }),
     });

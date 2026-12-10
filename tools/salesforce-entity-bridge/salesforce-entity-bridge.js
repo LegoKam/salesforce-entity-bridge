@@ -24,6 +24,8 @@ import {
   selectableFields,
 } from './form-builder.js';
 
+const DA_ORIGINS = ['https://da.live', 'https://da.page'];
+
 const TYPE_OPTIONS = [...new Set(Object.values(FIELD_TYPES))];
 
 function el(tag, props = {}, ...children) {
@@ -52,8 +54,10 @@ function setStatus(node, message = '', type = 'info') {
   const { context, actions, capabilities } = sdk;
   const { org } = context;
   let { token } = sdk;
+  // Token refreshes come only from the da.live window that embeds this plugin.
   window.addEventListener('message', (e) => {
-    if (e.data?.token) token = e.data.token;
+    const trusted = e.source === window.parent && DA_ORIGINS.includes(e.origin);
+    if (trusted && typeof e.data?.token === 'string' && e.data.token) token = e.data.token;
   });
 
   const withAuth = (settings) => ({ ...settings, token });

@@ -9,10 +9,11 @@ application:
           entities:
             function: actions/entities/index.js
             web: 'yes'
-            runtime: nodejs:20
+            runtime: nodejs:22
             inputs:
               LOG_LEVEL: info
               ALLOWED_IMS_ORG_IDS: $ALLOWED_IMS_ORG_IDS
+              ALLOWED_ENTITIES: $ALLOWED_ENTITIES
               SALESFORCE_INSTANCE_URL: $SALESFORCE_INSTANCE_URL
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET
@@ -26,10 +27,11 @@ application:
           describe:
             function: actions/describe/index.js
             web: 'yes'
-            runtime: nodejs:20
+            runtime: nodejs:22
             inputs:
               LOG_LEVEL: info
               ALLOWED_IMS_ORG_IDS: $ALLOWED_IMS_ORG_IDS
+              ALLOWED_ENTITIES: $ALLOWED_ENTITIES
               SALESFORCE_INSTANCE_URL: $SALESFORCE_INSTANCE_URL
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET
@@ -41,14 +43,18 @@ application:
               require-adobe-auth: true
               final: true
           # Public site visitors: allowlisted by the published form definition,
-          # Cloudflare Turnstile, honeypot + timing check, and a per-IP rate limit.
+          # entity allowlist, Origin check, Cloudflare Turnstile (required),
+          # honeypot + timing check, and a per-IP rate limit.
           submit:
             function: actions/submit/index.js
             web: 'yes'
-            runtime: nodejs:20
+            runtime: nodejs:22
             inputs:
               LOG_LEVEL: info
               ALLOWED_FORM_ORIGINS: $ALLOWED_FORM_ORIGINS
+              ALLOWED_ENTITIES: $ALLOWED_ENTITIES
+              SALESFORCE_OBJECT_NAME: $SALESFORCE_OBJECT_NAME
+              ALLOW_INSECURE_SUBMIT: $ALLOW_INSECURE_SUBMIT
               SUBMIT_RATE_LIMIT: $SUBMIT_RATE_LIMIT
               SUBMIT_RATE_WINDOW_SECONDS: $SUBMIT_RATE_WINDOW_SECONDS
               TURNSTILE_SECRET_KEY: $TURNSTILE_SECRET_KEY
@@ -62,11 +68,12 @@ application:
             annotations:
               require-adobe-auth: false
               final: true
-          # Salesforce redirects the admin's browser here; protected by OAuth state.
+          # One-time setup only: remove this action and redeploy once the refresh
+          # token is stored. It returns the token to whoever completes the flow.
           oauth-callback:
             function: actions/oauth-callback/index.js
             web: 'yes'
-            runtime: nodejs:20
+            runtime: nodejs:22
             inputs:
               LOG_LEVEL: info
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY

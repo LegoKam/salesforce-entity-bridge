@@ -1,4 +1,6 @@
-const { sfFetch, credentials, missingConfig } = require('../shared/salesforce');
+const {
+  sfFetch, credentials, missingConfig, allowedEntities,
+} = require('../shared/salesforce');
 const { createLogger } = require('../shared/logger');
 const {
   isOptions,
@@ -7,6 +9,7 @@ const {
   methodOf,
   imsOrgAllowed,
   parseJsonBody,
+  summarizeError,
 } = require('../shared/utils');
 
 /**
@@ -37,6 +40,8 @@ async function main(params) {
   try {
     const { objectName: defaultObject } = credentials(params);
     const data = await sfFetch(params, '/sobjects');
+    // The deployment's allowlist is the ceiling; the plugin's `only` can narrow it further.
+    const allowed = allowedEntities(params).map((e) => e.toLowerCase());
     const { only } = parseJsonBody(params);
     const wanted = (Array.isArray(only) ? only : [])
       .slice(0, 200)
@@ -44,6 +49,7 @@ async function main(params) {
       .filter(Boolean);
     let entities = (data.sobjects || [])
       .filter((s) => s.createable && s.queryable && !s.deprecatedAndHidden)
+      .filter((s) => allowed.includes(String(s.name).toLowerCase()))
       .filter((s) => !wanted.length
         || wanted.includes(String(s.name).toLowerCase())
         || wanted.includes(String(s.label).toLowerCase()))
@@ -68,7 +74,7 @@ async function main(params) {
       defaultObject: defaultObject || null,
     });
   } catch (error) {
-    logger.error(`${error.message} (${error.status || 500}) ${JSON.stringify(error.details || '')}`);
+    logger.error(`Salesforce request failed (${summarizeError(error)})`);
     return jsonResponse(502, {
       status: 'failure',
       message: 'Salesforce request failed',

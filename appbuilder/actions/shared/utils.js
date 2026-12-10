@@ -45,6 +45,8 @@ function errorResponse(statusCode, message, logger, extra = {}) {
 
 /**
  * Merge a JSON (or base64 JSON) __ow_body into params, matching Runtime + AEM Forms.
+ * Deployed inputs win over the request body, so a caller can never replace
+ * configuration such as SALESFORCE_TOKEN_URL or TURNSTILE_SECRET_KEY.
  */
 function parseJsonBody(params) {
   // eslint-disable-next-line no-underscore-dangle
@@ -60,7 +62,8 @@ function parseJsonBody(params) {
   }
   try {
     const parsed = JSON.parse(raw);
-    return { ...params, ...parsed };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return params;
+    return { ...parsed, ...params };
   } catch {
     return params;
   }
@@ -82,6 +85,14 @@ function imsOrgAllowed(params) {
   return allowed.includes(org);
 }
 
+/** Compact, PII-free summary of an upstream error for logs. */
+function summarizeError(error) {
+  const details = Array.isArray(error?.details) ? error.details : [];
+  const codes = [...new Set(details.map((d) => d?.errorCode).filter(Boolean))];
+  const fields = [...new Set(details.flatMap((d) => (Array.isArray(d?.fields) ? d.fields : [])))];
+  return `status=${error?.status || 500}${codes.length ? ` codes=${codes.join(',')}` : ''}${fields.length ? ` fields=${fields.join(',')}` : ''}`;
+}
+
 module.exports = {
   corsHeaders,
   methodOf,
@@ -91,4 +102,5 @@ module.exports = {
   errorResponse,
   parseJsonBody,
   imsOrgAllowed,
+  summarizeError,
 };

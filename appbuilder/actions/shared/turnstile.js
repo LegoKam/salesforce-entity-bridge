@@ -3,7 +3,7 @@
  * https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
  */
 
-const fetch = require('node-fetch');
+const { fetchWithTimeout } = require('./http');
 
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TIMEOUT_MS = 10000;
@@ -33,12 +33,11 @@ async function verifyTurnstile({
 
   let data;
   try {
-    const resp = await fetchImpl(SITEVERIFY_URL, {
+    const resp = await fetchWithTimeout(SITEVERIFY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    }, TIMEOUT_MS, fetchImpl);
     if (!resp.ok) throw new Error(`siteverify ${resp.status}`);
     data = await resp.json();
   } catch (error) {

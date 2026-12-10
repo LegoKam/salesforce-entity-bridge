@@ -14,7 +14,10 @@ let consentedLoaded = false;
  * @returns {boolean} true if the user has consented
  */
 function hasConsent() {
-  const consent = new URLSearchParams(window.location.search).get('consent');
+  // The test override works only on local and preview hosts, never on live.
+  const { hostname } = window.location;
+  const testHost = hostname === 'localhost' || hostname.endsWith('.aem.page');
+  const consent = testHost ? new URLSearchParams(window.location.search).get('consent') : null;
   if (consent !== null) {
     return ['accept', 'true', '1', 'yes'].includes(consent.toLowerCase());
   }

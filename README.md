@@ -20,23 +20,36 @@ Plugin: [`tools/salesforce-entity-bridge/`](tools/salesforce-entity-bridge/) · 
 
 ### 1. Open the plugin
 
-In Experience Workspace, open **Panels → Extensions → Salesforce Entity Bridge**.
-
-![Plugin panel — Load entities and Build form](docs/screenshots/01-plugin-panel.png)
+In Experience Workspace, open **Panels → Extensions → Salesforce Entity Bridge**. Until the settings are saved, the panel shows a notice and **Load entities** is disabled.
 
 ### 2. Configure settings
 
-Open **Settings** and enter the App Builder base URL and the IMS org ID of the App Builder project. These are stored in the org’s da.live config (`secrets` sheet) and are not secret. Use **Test connection** to verify Runtime can list createable sObjects with your Adobe sign-in.
+Open **Settings** and fill in:
 
-![Settings with successful Salesforce connection](docs/screenshots/02-settings-connected.png)
+| Setting | Required | Notes |
+| --- | --- | --- |
+| **App Builder base URL** | Yes | Package URL that exposes `/entities`, `/describe`, and `/submit`. Must be an `https://….adobeioruntime.net` or `….adobeio-static.net` address. |
+| **IMS org ID** | Yes | The Adobe org that owns the App Builder project, e.g. `XXXX@AdobeOrg`. Authors must belong to it. |
+| **Turnstile site key** | No | Public Cloudflare Turnstile key embedded in new forms. See [Cloudflare Turnstile](#cloudflare-turnstile). |
+| **Entities** | No | Comma-separated API names or labels to offer, e.g. `Lead, Account`. Blank loads every createable entity. |
+
+**Save** stores these for everyone in the org, in the da.live config (`secrets` sheet). None of them is secret. **Test connection** checks the values in the form (saved or not) by listing createable sObjects through Runtime with your Adobe sign-in.
+
+![Settings — App Builder base URL, IMS org ID, Turnstile site key, Entities](docs/screenshots/02-settings.png)
 
 ### 3. Choose an entity and fields
 
-**Load entities**, filter (e.g. `lead`), select **Lead**, tick fields, and set a form title. Drag the **☰** handle to order fields (or focus it and press the up/down arrow keys); **Show selected** filters to checked fields so reordering is easier. Then **Build form**.
+**Load entities**, filter (e.g. `lead`), and select **Lead**. Its createable fields are listed with the required ones already ticked. Tick the fields to include, change the HTML type where needed, and set a form title.
+
+- **Select required**, **Select all**, and **Clear** change the ticks in bulk.
+- **Show selected** lists only the ticked fields, which makes reordering easier; the button then reads **Show all**.
+- Drag the **☰** handle to order fields, or focus it and press the up/down arrow keys.
+
+If **Entities** is set in Settings, only those entities are listed, and any that Salesforce does not report as createable are named in the status message.
 
 Selecting an existing `sf-form` block on the page loads it back into the picker: its entity, title, and fields, ticked and in the same order as the form.
 
-![Lead selected — Fields step with Show selected and ↑↓ order](docs/screenshots/03-build-form-ready.png)
+![Lead selected — four fields ticked, HTML types, drag handles, Show all active](docs/screenshots/03-build-form-ready.png)
 
 Selected fields show extra settings under the row, depending on the HTML type:
 
@@ -45,25 +58,27 @@ Selected fields show extra settings under the row, depending on the HTML type:
 
 ### 4. Insert an Edge Delivery `sf-form` block
 
-**Insert at cursor** writes a DA authoring table whose first row is the block name `sf-form`. The body cell holds JSON (`entity`, `title`, `submit`, `fields`). In **Content** view:
+**Build form** opens a **Ready to insert** summary. **Insert at cursor** writes a DA authoring table whose first row is the block name `sf-form`. With content selected on the page, the buttons are **Replace selection** and **Insert after selection** instead. To change a form already on the page, select its block, edit the fields, build again, and choose **Replace selection**.
+
+The body cell holds JSON (`entity`, `title`, `submit`, `fields`, and `turnstileSiteKey` when one is set). In **Content** view:
 
 ![Canvas Content view — sf-form JSON block beside the plugin](docs/screenshots/04-insert-sf-form-block.png)
 
 ### 5. Authoring preview
 
-Switch to **Layout** view — the same block decorates into the interactive Lead form while you edit.
+Switch to **Layout** view — the same block decorates into the Lead form while you edit, next to the picker that built it.
 
-![Canvas Layout view — rendered Lead form](docs/screenshots/05-canvas-rendered-form.png)
+![Canvas Layout view — rendered Lead form beside the plugin](docs/screenshots/05-canvas-rendered-form.png)
 
 ### 6. Published form
 
-On the Edge Delivery preview / live site, visitors see the presentable form (two-column grid, required markers, Salesforce-styled submit).
+On the Edge Delivery preview / live site, visitors see the form in a two-column grid with required markers. It uses the site's design tokens and global button styles, so it follows the site theme.
 
-![Published Lead form on aem.page](docs/screenshots/06-preview-lead-form.png)
+![Published Lead form on aem.page, filled in](docs/screenshots/06-preview-lead-form.png)
 
 ### 7. Submit → Salesforce
 
-Submit posts JSON to App Builder `/submit`, which re-reads the published form definition and creates the record. On success the form shows the created record id.
+Submit posts JSON to App Builder `/submit`, which re-reads the published form definition and creates the record. On success the form clears and shows the created record id. If Salesforce rejects a value, the message names the affected fields by their form labels.
 
 ![Form success — Created Lead id](docs/screenshots/07-submit-success.png)
 
@@ -75,11 +90,11 @@ The Lead appears in Salesforce (e.g. Today’s Leads).
 
 ## What you get
 
-- **Settings** — App Builder URL + IMS org ID in da.live `secrets` (no credentials)
-- **Load entities / describe** — createable sObjects and fields via App Builder
-- **Field picker** — choose fields, HTML types, **Show selected**, and drag-to-reorder; selecting an `sf-form` block reloads its fields in form order
-- **Insert `sf-form`** — Edge Delivery authoring table + JSON definition
-- **Runtime submit** — creates Salesforce records without exposing secrets on the page
+- **Settings** — App Builder URL, IMS org ID, Turnstile site key, and entity list in da.live `secrets` (no credentials)
+- **Load entities / describe** — createable sObjects and fields via App Builder, optionally limited to the entities in Settings
+- **Field picker** — choose fields, HTML types, options and date formats; **Select required / Select all / Clear**, **Show selected**, and drag-to-reorder; selecting an `sf-form` block reloads its fields in form order
+- **Insert `sf-form`** — Edge Delivery authoring table + JSON definition, inserted at the cursor or in place of the selection
+- **Runtime submit** — creates Salesforce records without exposing secrets on the page, behind Turnstile, a honeypot, and a rate limit
 
 ## Architecture
 
@@ -100,22 +115,22 @@ Bootstrap refresh token
 | --- | --- | --- |
 | `/entities`, `/describe` | Authors in the plugin | `require-adobe-auth: true`: the gateway validates the author’s IMS token and membership of the org in `x-gw-ims-org-id`. The action also requires that org to be in `ALLOWED_IMS_ORG_IDS`. |
 | `/submit` | Anonymous site visitors | Server-side allowlist, Cloudflare Turnstile, honeypot + minimum fill time, per-IP rate limit. |
-| `/oauth-callback` | Admin’s browser, redirected by Salesforce | `SALESFORCE_OAUTH_STATE` must match. |
+| `/oauth-callback` | Admin’s browser, redirected by Salesforce | `SALESFORCE_OAUTH_STATE` (16+ characters, compared in constant time) must match. One-time setup: remove the action from `app.config.yaml` and redeploy once the refresh token is stored. |
 
 `/submit` never trusts the entity or field list in the request. The block sends the page URL and the block’s index on the page. The action then:
 
-1. Checks the page origin against `ALLOWED_FORM_ORIGINS` (`*` matches one branch name).
+1. Checks the page origin against `ALLOWED_FORM_ORIGINS` (`*` matches one branch name), and the browser's `Origin` header against it and the form URL. Production should list only `.aem.live` and custom domains.
 2. Fetches `{page}.plain.html` from that origin (cached 60 seconds) and reads the published `sf-form` JSON.
 3. Creates only that definition’s entity, with only its fields. System fields such as `Id`, `OwnerId`, `RecordTypeId`, and `CreatedById` are always dropped.
 4. Validates required fields, email format, and picklist values.
 
-When `TURNSTILE_SECRET_KEY` is set, every submission must carry a valid [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token. The action verifies it with Cloudflare and checks that it was issued on the submitting page's host; otherwise it returns `403`. The widget uses `interaction-only` appearance, so most visitors never see a challenge.
+`/submit` only creates entities in `ALLOWED_ENTITIES` (default: `SALESFORCE_OBJECT_NAME`), and `/entities` and `/describe` only expose those, whatever a page or the plugin Settings say. Every submission must carry a valid [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token. The action verifies it with Cloudflare and checks that it was issued on the submitting page's host; otherwise it returns `403`. The widget uses `interaction-only` appearance, so most visitors never see a challenge.
 
 A filled honeypot or a submission sooner than 2 seconds after render gets a fake success and is dropped. More than `SUBMIT_RATE_LIMIT` submissions per `SUBMIT_RATE_WINDOW_SECONDS` from one IP get `429` with `Retry-After`. Counters are stored in App Builder State; if State is unavailable, each container limits in memory.
 
 Changing what a form can write therefore requires publish rights on the site. A form only submits from a published page on an allowed origin, so the local `aem up` server cannot submit.
 
-Salesforce error details are logged, not returned to visitors.
+Salesforce error messages and codes are logged, not returned to visitors. When Salesforce rejects a record with a `400`, the response names only the rejected fields that belong to the form, by their published labels; any other failure returns a generic message.
 
 ### Inserted block shape
 
@@ -182,12 +197,17 @@ Copy [`appbuilder/.env.example`](appbuilder/.env.example) to `appbuilder/.env`:
 | `SALESFORCE_CONSUMER_KEY` / `SALESFORCE_CONSUMER_SECRET` | Connected App |
 | `SALESFORCE_REFRESH_TOKEN` | From `/oauth-callback` |
 | `SALESFORCE_INSTANCE_URL` / `SALESFORCE_TOKEN_URL` | Your My Domain |
+| `SALESFORCE_AUTHORIZATION_URL` | Authorize endpoint used to get the refresh token |
+| `SALESFORCE_API_VERSION` | Default `v59.0` |
+| `SALESFORCE_OBJECT_NAME` | Optional. An sObject to list first in the picker, e.g. `Lead` |
 | `SALESFORCE_OAUTH_SCOPE` | `api refresh_token` |
 | `SALESFORCE_CALLBACK_URL` / `SALESFORCE_OAUTH_STATE` | Must match the Connected App |
 | `ALLOWED_IMS_ORG_IDS` | IMS orgs whose authors may call `/entities` and `/describe` |
 | `ALLOWED_FORM_ORIGINS` | e.g. `https://*--{repo}--{owner}.aem.page,https://*--{repo}--{owner}.aem.live` |
 | `SUBMIT_RATE_LIMIT` / `SUBMIT_RATE_WINDOW_SECONDS` | Default 5 per 60 seconds |
-| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret. When set, `/submit` requires a valid token |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret. `/submit` requires a valid token and refuses to run without it |
+| `ALLOW_INSECURE_SUBMIT` | Dev only: `true` accepts submissions without Turnstile |
+| `ALLOWED_ENTITIES` | Comma-separated sObjects the integration may describe and create (default: `SALESFORCE_OBJECT_NAME`) |
 
 ### Cloudflare Turnstile
 
@@ -217,10 +237,10 @@ Saving Settings removes credential rows written by earlier versions (`sf.client-
 
 ## Use
 
-1. **Settings** → save App Builder URL + IMS org ID → **Test connection**
+1. **Settings** → App Builder URL + IMS org ID (optionally Turnstile site key and Entities) → **Test connection** → **Save**
 2. **Load entities** → pick an sObject (e.g. Lead)
-3. Select fields / HTML types → optional title → **Build form**
-4. **Insert at cursor** (Edge Delivery `sf-form` table)
+3. Select fields / HTML types → order them → optional title → **Build form**
+4. **Insert at cursor**, or **Replace selection** to update a form already on the page
 5. Preview / publish → visitors submit → Salesforce record created
 
 ---
@@ -230,6 +250,7 @@ Saving Settings removes credential rows written by earlier versions (`sf.client-
 ```sh
 npx -y @adobe/aem-cli up   # http://localhost:3000
 npm run lint
+(cd appbuilder && npm test) # App Builder action tests
 ```
 
 | Path | Role |

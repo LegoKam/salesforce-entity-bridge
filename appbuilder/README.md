@@ -11,12 +11,12 @@ Runtime actions for the plugin and the `sf-form` block. Replace `{namespace}` wi
 
 | Action | Auth | Purpose |
 | ------ | ---- | ------- |
-| `entities` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | List createable sObjects |
-| `describe` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | Fields of one sObject |
-| `submit` | Public: published-form allowlist, Turnstile (when `TURNSTILE_SECRET_KEY` is set), honeypot, rate limit | Create a record |
-| `oauth-callback` | Public: OAuth `state` | Exchange the code for a refresh token |
+| `entities` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | List createable sObjects in `ALLOWED_ENTITIES` |
+| `describe` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | Creatable fields of one allowed sObject |
+| `submit` | Public: published-form allowlist, entity allowlist, Origin check, Turnstile (required), honeypot, rate limit | Create a record |
+| `oauth-callback` | Public: OAuth `state` | One-time setup; remove after the token is stored |
 
-All actions use `nodejs:20` and `LOG_LEVEL: info`. See the Security section of the [root README](../README.md#security) for how `/submit` validates submissions.
+All actions use `nodejs:22` and `LOG_LEVEL: info`. See the Security section of the [root README](../README.md#security) for how `/submit` validates submissions.
 
 ## Setup
 

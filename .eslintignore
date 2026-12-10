@@ -1,3 +1,4 @@
 helix-importer-ui
 *.min.js
-appbuilder/
+appbuilder/dist/
+appbuilder/node_modules/

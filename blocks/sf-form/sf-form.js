@@ -20,6 +20,7 @@
  */
 
 import { getMetadata, loadScript } from '../../scripts/aem.js';
+import { isRuntimeUrl } from '../../scripts/runtime-url.js';
 
 const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 
@@ -435,6 +436,11 @@ export default function decorate(block) {
       setStatus(status, 'error', 'No App Builder submit URL is configured on this form.');
       return;
     }
+    // Never post visitor data anywhere but an App Builder web action.
+    if (!isRuntimeUrl(def.submitUrl.replace(/\/submit\/?$/, ''))) {
+      setStatus(status, 'error', 'This form\'s submit URL is not an App Builder address.');
+      return;
+    }
     if (!form.reportValidity()) return;
 
     submit.disabled = true;
@@ -486,11 +492,7 @@ export default function decorate(block) {
       if (!resp.ok || data?.status === 'failure') {
         throw new Error(data?.error || data?.message || `Submit failed (${resp.status})`);
       }
-      setStatus(
-        status,
-        'success',
-        data?.id ? `Created ${def.entity} ${data.id}` : (data?.message || 'Submitted successfully.'),
-      );
+      setStatus(status, 'success', data?.message || 'Thank you. Your submission was received.');
       form.reset();
       controls.forEach(({ built }) => built.reset?.());
     } catch (error) {

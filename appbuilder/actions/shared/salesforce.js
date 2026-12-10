@@ -3,7 +3,15 @@
  * Patterns drawn from securgov/demo-open-auth salesforce-* actions.
  */
 
-const fetch = require('node-fetch');
+const crypto = require('crypto');
+const { fetchWithTimeout } = require('./http');
+
+const TOKEN_TIMEOUT_MS = 10000;
+const API_TIMEOUT_MS = 15000;
+/** Salesforce does not report expiry on refresh; reuse tokens for a conservative window. */
+const TOKEN_TTL_MS = 10 * 60 * 1000;
+
+const tokenCache = new Map();
 
 function first(...values) {
   return values.find((v) => v != null && String(v).trim() !== '') || '';
@@ -13,12 +21,15 @@ function stripQuotes(value) {
   return String(value || '').trim().replace(/^["']|["']$/g, '');
 }
 
+function safeName(value) {
+  return String(value || '').replace(/[^a-zA-Z0-9_]/g, '');
+}
+
 /** Configuration comes only from deployed action inputs, never the request. */
 function credentials(params) {
   const instanceUrl = String(params.SALESFORCE_INSTANCE_URL || '').trim().replace(/\/+$/, '');
-  const normalised = instanceUrl
-    ? (/^https?:\/\//i.test(instanceUrl) ? instanceUrl : `https://${instanceUrl}`)
-    : '';
+  let normalised = instanceUrl;
+  if (instanceUrl && !/^https?:\/\//i.test(instanceUrl)) normalised = `https://${instanceUrl}`;
   let apiVersion = first(params.SALESFORCE_API_VERSION, 'v59.0');
   apiVersion = String(apiVersion).replace(/^\/+|\/+$/g, '');
   if (apiVersion && !apiVersion.startsWith('v')) apiVersion = `v${apiVersion}`;
@@ -34,7 +45,7 @@ function credentials(params) {
     callbackUrl: first(params.SALESFORCE_CALLBACK_URL),
     oauthState: first(params.SALESFORCE_OAUTH_STATE),
     apiVersion,
-    objectName: String(params.SALESFORCE_OBJECT_NAME || '').replace(/[^a-zA-Z0-9_]/g, ''),
+    objectName: safeName(params.SALESFORCE_OBJECT_NAME),
   };
 }
 
@@ -52,7 +63,32 @@ function missingConfig(params) {
   });
 }
 
-async function getAccessToken(params) {
+/**
+ * Entities this deployment may read or write: `ALLOWED_ENTITIES` (comma
+ * separated), or the default `SALESFORCE_OBJECT_NAME` when that is not set.
+ * Empty means nothing is allowed.
+ */
+function allowedEntities(params) {
+  const listed = String(params.ALLOWED_ENTITIES || '')
+    .split(',')
+    .map(safeName)
+    .filter(Boolean);
+  return listed.length ? [...new Set(listed)] : [safeName(params.SALESFORCE_OBJECT_NAME)].filter(Boolean);
+}
+
+/** The allowed entity's canonical spelling, or '' when it is not allowed. */
+function matchEntity(params, name) {
+  const wanted = String(name || '').toLowerCase();
+  return allowedEntities(params).find((e) => e.toLowerCase() === wanted) || '';
+}
+
+function cacheKey(params) {
+  return crypto.createHash('sha256')
+    .update(`${params.SALESFORCE_TOKEN_URL}|${params.SALESFORCE_CONSUMER_KEY}|${params.SALESFORCE_REFRESH_TOKEN}`)
+    .digest('hex');
+}
+
+async function getAccessToken(params, { force = false } = {}) {
   const missing = missingConfig(params);
   if (missing.length) {
     const error = new Error('Salesforce integration is not configured');
@@ -61,6 +97,10 @@ async function getAccessToken(params) {
     throw error;
   }
 
+  const key = cacheKey(params);
+  const cached = tokenCache.get(key);
+  if (!force && cached && cached.expires > Date.now()) return cached.token;
+
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     client_id: params.SALESFORCE_CONSUMER_KEY,
@@ -68,11 +108,12 @@ async function getAccessToken(params) {
     refresh_token: params.SALESFORCE_REFRESH_TOKEN,
   });
 
-  const resp = await fetch(params.SALESFORCE_TOKEN_URL, {
+  const resp = await fetchWithTimeout(params.SALESFORCE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
-  });
+    redirect: 'error',
+  }, TOKEN_TIMEOUT_MS);
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok || !data.access_token) {
     const error = new Error('Salesforce OAuth token exchange failed');
@@ -80,10 +121,12 @@ async function getAccessToken(params) {
     error.details = data;
     throw error;
   }
-  return {
+  const token = {
     accessToken: data.access_token,
     instanceUrl: String(data.instance_url || params.SALESFORCE_INSTANCE_URL).replace(/\/+$/, ''),
   };
+  tokenCache.set(key, { token, expires: Date.now() + TOKEN_TTL_MS });
+  return token;
 }
 
 function dataBaseUrl(params, instanceUrl) {
@@ -91,15 +134,14 @@ function dataBaseUrl(params, instanceUrl) {
   return `${instanceUrl}/services/data/${apiVersion}`;
 }
 
-async function sfFetch(params, path, { method = 'GET', body } = {}) {
-  const { accessToken, instanceUrl } = await getAccessToken(params);
-  const finalUrl = path.startsWith('http')
-    ? path
-    : (path.startsWith('/services/')
-      ? `${instanceUrl}${path}`
-      : `${dataBaseUrl(params, instanceUrl)}${path.startsWith('/') ? path : `/${path}`}`);
+/** Call the Salesforce REST API. `path` is relative to the versioned data root. */
+async function sfFetch(params, path, { method = 'GET', body } = {}, retried = false) {
+  const { accessToken, instanceUrl } = await getAccessToken(params, { force: retried });
+  const finalUrl = path.startsWith('/services/')
+    ? `${instanceUrl}${path}`
+    : `${dataBaseUrl(params, instanceUrl)}${path.startsWith('/') ? path : `/${path}`}`;
 
-  const resp = await fetch(finalUrl, {
+  const resp = await fetchWithTimeout(finalUrl, {
     method,
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -107,7 +149,15 @@ async function sfFetch(params, path, { method = 'GET', body } = {}) {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    redirect: 'error',
+  }, API_TIMEOUT_MS);
+
+  // A cached token can be revoked or expire early: refresh once and retry.
+  if (resp.status === 401 && !retried) {
+    tokenCache.delete(cacheKey(params));
+    return sfFetch(params, path, { method, body }, true);
+  }
+
   const text = await resp.text();
   let data = null;
   try {
@@ -128,7 +178,7 @@ async function sfFetch(params, path, { method = 'GET', body } = {}) {
 }
 
 async function createRecord(params, objectName, payload) {
-  const safeObject = String(objectName || '').replace(/[^a-zA-Z0-9_]/g, '');
+  const safeObject = safeName(objectName);
   if (!safeObject) {
     const error = new Error('Missing Salesforce object name');
     error.status = 400;
@@ -140,8 +190,11 @@ async function createRecord(params, objectName, payload) {
 module.exports = {
   credentials,
   missingConfig,
+  allowedEntities,
+  matchEntity,
   getAccessToken,
   dataBaseUrl,
   sfFetch,
   createRecord,
+  _clearTokenCache: () => tokenCache.clear(),
 };

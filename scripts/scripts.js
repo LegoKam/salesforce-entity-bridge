@@ -32,8 +32,19 @@ if (window.trustedTypes && window.trustedTypes.createPolicy) {
       }
       return processedInput;
     },
-    createScriptURL: (input) => input,
-    createScript: (input) => input,
+    // Scripts may load from this site, Cloudflare Turnstile, and the Edge Delivery
+    // hosts that serve the RUM enhancer. Anything else is blocked.
+    createScriptURL: (input) => {
+      const url = new URL(input, window.location.href);
+      const trusted = url.origin === window.location.origin
+        || url.origin === 'https://challenges.cloudflare.com'
+        || (url.protocol === 'https:' && /\.(?:aem|hlx)\.(?:page|live)$/.test(url.hostname));
+      if (trusted) return input;
+      throw new TypeError(`Blocked script URL: ${url.origin}`);
+    },
+    createScript: () => {
+      throw new TypeError('Inline script creation is blocked');
+    },
   });
 }
 

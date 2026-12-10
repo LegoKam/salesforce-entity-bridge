@@ -1,4 +1,6 @@
-const { sfFetch, credentials, missingConfig } = require('../shared/salesforce');
+const {
+  sfFetch, credentials, missingConfig, matchEntity,
+} = require('../shared/salesforce');
 const { createLogger } = require('../shared/logger');
 const {
   isOptions,
@@ -7,7 +9,26 @@ const {
   methodOf,
   imsOrgAllowed,
   parseJsonBody,
+  summarizeError,
 } = require('../shared/utils');
+
+function slimField(f) {
+  return {
+    name: f.name,
+    label: f.label,
+    type: f.type,
+    length: f.length,
+    createable: f.createable,
+    nillable: f.nillable,
+    defaultedOnCreate: f.defaultedOnCreate,
+    autoNumber: f.autoNumber,
+    calculated: f.calculated,
+    htmlFormatted: f.htmlFormatted,
+    picklistValues: (f.picklistValues || [])
+      .filter((p) => p.active !== false)
+      .map((p) => ({ value: p.value, label: p.label })),
+  };
+}
 
 /**
  * Describe one Salesforce sObject (fields for the form builder).
@@ -36,23 +57,29 @@ async function main(params) {
 
   const input = parseJsonBody(params);
   const { objectName: defaultObject } = credentials(params);
-  const entity = input.entity || input.name || defaultObject;
-  if (!entity) {
+  const requested = input.entity || input.name || defaultObject;
+  if (!requested) {
     return jsonResponse(400, { status: 'failure', message: 'Missing entity name.' });
+  }
+  const entity = matchEntity(params, requested);
+  if (!entity) {
+    logger.warn(`Refused describe of ${String(requested).slice(0, 80)}: not in ALLOWED_ENTITIES`);
+    return jsonResponse(403, { status: 'failure', message: 'This entity is not enabled.' });
   }
 
   try {
-    const safe = encodeURIComponent(String(entity).replace(/[^a-zA-Z0-9_]/g, ''));
-    const data = await sfFetch(params, `/sobjects/${safe}/describe`);
-    logger.info(`Described ${data.name} (${(data.fields || []).length} fields)`);
+    const data = await sfFetch(params, `/sobjects/${encodeURIComponent(entity)}/describe`);
+    // Send only what the form builder reads, and only fields a form can create.
+    const fields = (data.fields || []).filter((f) => f.createable).map(slimField);
+    logger.info(`Described ${data.name} (${fields.length} creatable fields)`);
     return jsonResponse(200, {
       status: 'success',
       name: data.name,
       label: data.label,
-      fields: data.fields || [],
+      fields,
     });
   } catch (error) {
-    logger.error(`${error.message} (${error.status || 500}) ${JSON.stringify(error.details || '')}`);
+    logger.error(`Salesforce request failed (${summarizeError(error)})`);
     return jsonResponse(502, {
       status: 'failure',
       message: 'Salesforce request failed',

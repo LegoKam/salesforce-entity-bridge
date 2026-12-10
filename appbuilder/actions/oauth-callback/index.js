@@ -1,16 +1,21 @@
 /*
  * Salesforce OAuth authorization-code callback.
+ * One-time setup only: it hands the refresh token to whoever completes the
+ * flow. Remove this action from app.config.yaml and redeploy once the token
+ * is stored.
  * Same flow as securgov/demo-open-auth salesforce-oauth-callback:
  * exchange ?code=… for a refresh_token to store in .env.
  */
 
-const fetch = require('node-fetch');
+const crypto = require('crypto');
+const { fetchWithTimeout } = require('../shared/http');
 const { createLogger } = require('../shared/logger');
 const {
   isOptions,
   jsonResponse,
   optionsResponse,
   methodOf,
+  summarizeError,
 } = require('../shared/utils');
 
 function missingConfiguration(params) {
@@ -24,6 +29,14 @@ function missingConfiguration(params) {
   return required.filter((key) => !String(params[key] || '').trim() || params[key] === 'XX');
 }
 
+const MIN_STATE_LENGTH = 16;
+
+function stateMatches(given, expected) {
+  const a = crypto.createHash('sha256').update(String(given || '')).digest();
+  const b = crypto.createHash('sha256').update(String(expected || '')).digest();
+  return String(expected || '').length >= MIN_STATE_LENGTH && crypto.timingSafeEqual(a, b);
+}
+
 async function exchangeAuthorizationCode(params) {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -32,10 +45,11 @@ async function exchangeAuthorizationCode(params) {
     redirect_uri: params.SALESFORCE_CALLBACK_URL,
     code: params.code,
   });
-  const response = await fetch(params.SALESFORCE_TOKEN_URL, {
+  const response = await fetchWithTimeout(params.SALESFORCE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
+    redirect: 'error',
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -72,7 +86,7 @@ async function main(params) {
   if (!params.code) {
     return jsonResponse(400, { status: 'failure', message: 'Missing authorization code' });
   }
-  if (params.state !== params.SALESFORCE_OAUTH_STATE) {
+  if (!stateMatches(params.state, params.SALESFORCE_OAUTH_STATE)) {
     return jsonResponse(400, { status: 'failure', message: 'Invalid OAuth state' });
   }
 
@@ -95,7 +109,7 @@ async function main(params) {
       Pragma: 'no-cache',
     });
   } catch (error) {
-    logger.error(`${error.message} (${error.status || 500}) ${JSON.stringify(error.details || '')}`);
+    logger.error(`${error.message} (${summarizeError(error)})`);
     return jsonResponse(502, {
       status: 'failure',
       message: error.message,

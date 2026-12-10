@@ -1,14 +1,21 @@
 name: Build
-on: [push]
+on: [push, pull_request]
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - name: Use Node.js 20
+    - name: Use Node.js 22
       uses: actions/setup-node@v7
       with:
-        node-version: 24
+        node-version: 22
     - run: npm ci
     - run: npm run lint
+    - run: npm --prefix appbuilder ci
+    - run: npm test
+    - run: npm audit --omit=dev --audit-level=high
+    - run: npm --prefix appbuilder audit --omit=dev --audit-level=high

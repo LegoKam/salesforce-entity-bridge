@@ -11,14 +11,18 @@
  *     "turnstileToken": "…"    // Cloudflare Turnstile widget token
  *   }
  *
- * When TURNSTILE_SECRET_KEY is set, every submission needs a valid Turnstile
- * token issued on the submitting page's host.
+ * Every submission needs a valid Turnstile token issued on the submitting
+ * page's host. Only set ALLOW_INSECURE_SUBMIT=true on a throwaway dev
+ * deployment to run without it.
+ *
+ * Only entities in ALLOWED_ENTITIES (or the default SALESFORCE_OBJECT_NAME)
+ * can be created, whatever a page's form definition says.
  *
  * The entity and fields are taken from the form definition published on that
  * page (see shared/form-definition.js), never from the request alone.
  */
 
-const { createRecord, missingConfig } = require('../shared/salesforce');
+const { createRecord, missingConfig, matchEntity } = require('../shared/salesforce');
 const { createLogger } = require('../shared/logger');
 const rateLimit = require('../shared/rate-limit');
 const { verifyTurnstile, TURNSTILE_ACTION } = require('../shared/turnstile');
@@ -26,6 +30,8 @@ const {
   buildRecord,
   definitionUrl,
   loadFormDefinitions,
+  originAllowed,
+  pickDefinition,
 } = require('../shared/form-definition');
 const {
   isOptions,
@@ -33,6 +39,7 @@ const {
   optionsResponse,
   parseJsonBody,
   methodOf,
+  summarizeError,
 } = require('../shared/utils');
 
 const MIN_FILL_MS = 2000;
@@ -47,8 +54,17 @@ function looksAutomated(input) {
   if (String(input._sf_hp || '').trim()) return 'honeypot';
   // eslint-disable-next-line no-underscore-dangle
   const renderedAt = Number(input._sf_ts);
+  // A timestamp in the future also fails: age is negative.
   if (!Number.isFinite(renderedAt) || Date.now() - renderedAt < MIN_FILL_MS) return 'too-fast';
   return '';
+}
+
+/** Browsers always send Origin on a cross-origin POST; refuse one outside the allowlist. */
+function originRejected(params, formUrl) {
+  // eslint-disable-next-line no-underscore-dangle
+  const origin = String((params.__ow_headers || {}).origin || '').trim();
+  if (!origin) return false;
+  return !originAllowed(origin, params.ALLOWED_FORM_ORIGINS) || origin !== new URL(formUrl).origin;
 }
 
 /**
@@ -108,6 +124,11 @@ async function main(params, deps = {}) {
     return jsonResponse(400, { status: 'failure', message: 'This form is not allowed to submit here.' });
   }
 
+  if (originRejected(params, url)) {
+    logger.warn('Rejected submission from a disallowed Origin');
+    return jsonResponse(403, { status: 'failure', message: 'This form is not allowed to submit here.' });
+  }
+
   const turnstileSecret = String(params.TURNSTILE_SECRET_KEY || '').trim();
   if (turnstileSecret) {
     const check = await (deps.verifyTurnstile || verifyTurnstile)({
@@ -121,20 +142,28 @@ async function main(params, deps = {}) {
       logger.warn(`Turnstile rejected submission (${check.reason})`);
       return jsonResponse(403, { status: 'failure', message: 'Please complete the verification and try again.' });
     }
+  } else if (String(params.ALLOW_INSECURE_SUBMIT).toLowerCase() === 'true') {
+    logger.warn('ALLOW_INSECURE_SUBMIT is on; submissions are not captcha-verified');
   } else {
-    logger.warn('TURNSTILE_SECRET_KEY is not set; submissions are not captcha-verified');
+    logger.error('TURNSTILE_SECRET_KEY is not set; refusing submissions');
+    return jsonResponse(500, { status: 'failure', message: 'Salesforce integration is not configured' });
   }
 
   let definition;
   try {
     const definitions = await loadFormDefinitions(url, deps);
-    const index = Number.isInteger(input.form?.index) ? input.form.index : 0;
-    definition = definitions[index];
+    definition = pickDefinition(definitions, input.form?.index, input.entity, input.fields);
   } catch (error) {
     logger.error(`Could not load form definition from ${url}: ${error.message}`);
   }
   if (!definition || (input.entity && input.entity !== definition.entity)) {
     return jsonResponse(400, { status: 'failure', message: 'This form is not published or has changed. Reload the page and try again.' });
+  }
+
+  const entity = matchEntity(params, definition.entity);
+  if (!entity) {
+    logger.warn(`Entity ${definition.entity} is not in ALLOWED_ENTITIES`);
+    return jsonResponse(403, { status: 'failure', message: 'This form is not allowed to submit here.' });
   }
 
   const { record, errors, ignored } = buildRecord(definition, input.fields);
@@ -144,16 +173,12 @@ async function main(params, deps = {}) {
   }
 
   try {
-    const result = await (deps.createRecord || createRecord)(params, definition.entity, record);
-    logger.info(`Created ${definition.entity} ${result.id}`);
-    return jsonResponse(201, {
-      status: 'success',
-      id: result.id,
-      entity: definition.entity,
-      message: `Created ${definition.entity}`,
-    });
+    const result = await (deps.createRecord || createRecord)(params, entity, record);
+    logger.info(`Created ${entity} ${result.id}`);
+    // The record id stays in the logs; visitors get no Salesforce identifiers.
+    return jsonResponse(201, { status: 'success', message: 'Thank you. Your submission was received.' });
   } catch (error) {
-    logger.error(`Salesforce create failed (${error.status || 500}): ${error.message} ${JSON.stringify(error.details || '')}`);
+    logger.error(`Salesforce create failed (${summarizeError(error)})`);
     const invalid = invalidFieldLabels(error, definition);
     if (invalid.length) {
       return jsonResponse(400, {

@@ -7,7 +7,7 @@
  * Visitors cannot widen it without publish rights on the site.
  */
 
-const fetch = require('node-fetch');
+const { fetchWithTimeout, readTextLimited } = require('./http');
 
 /** Never writable from a public form, even if an author lists them. */
 const DENIED_FIELDS = new Set([
@@ -27,6 +27,10 @@ const DENIED_FIELDS = new Set([
 
 const MAX_VALUE_LENGTH = 32768;
 const CACHE_TTL_MS = 60 * 1000;
+const NEGATIVE_TTL_MS = 10 * 1000;
+const CACHE_MAX_ENTRIES = 200;
+const FETCH_TIMEOUT_MS = 8000;
+const MAX_PAGE_BYTES = 1024 * 1024;
 const cache = new Map();
 
 function originMatchers(value) {
@@ -43,6 +47,11 @@ function originMatchers(value) {
     });
 }
 
+/** True when `origin` (e.g. https://main--site--org.aem.live) is allowlisted. */
+function originAllowed(origin, allowedOrigins) {
+  return originMatchers(allowedOrigins).some((re) => re.test(String(origin || '')));
+}
+
 /**
  * Map the submitting page URL to its `.plain.html` definition URL, or null if
  * the origin is not allowlisted or the path is unusual.
@@ -55,7 +64,7 @@ function definitionUrl(formUrl, allowedOrigins) {
     return null;
   }
   if (url.protocol !== 'https:') return null;
-  if (!originMatchers(allowedOrigins).some((re) => re.test(url.origin))) return null;
+  if (!originAllowed(url.origin, allowedOrigins)) return null;
 
   let path = url.pathname.replace(/\.html$/, '');
   if (path.endsWith('/')) path = `${path}index`;
@@ -106,19 +115,59 @@ function extractFormDefinitions(html) {
   });
 }
 
+function remember(url, entry) {
+  cache.delete(url);
+  cache.set(url, entry);
+  // Maps iterate in insertion order, so the first key is the oldest entry.
+  while (cache.size > CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
+}
+
 async function loadFormDefinitions(url, { fetchImpl = fetch } = {}) {
   const cached = cache.get(url);
-  if (cached && cached.expires > Date.now()) return cached.definitions;
+  if (cached && cached.expires > Date.now()) {
+    if (cached.error) throw cached.error;
+    return cached.definitions;
+  }
 
-  const resp = await fetchImpl(url, { headers: { Accept: 'text/html' } });
+  let resp;
+  try {
+    resp = await fetchWithTimeout(
+      url,
+      { headers: { Accept: 'text/html' }, redirect: 'error' },
+      FETCH_TIMEOUT_MS,
+      fetchImpl,
+    );
+  } catch (cause) {
+    const error = new Error(`Form definition could not be fetched: ${cause.message}`);
+    error.status = 502;
+    throw error;
+  }
   if (!resp.ok) {
     const error = new Error(`Form definition not found (${resp.status})`);
     error.status = 404;
+    // Remember misses briefly so repeated bad paths do not each hit the origin.
+    remember(url, { error, expires: Date.now() + NEGATIVE_TTL_MS });
     throw error;
   }
-  const definitions = extractFormDefinitions(await resp.text());
-  cache.set(url, { definitions, expires: Date.now() + CACHE_TTL_MS });
+  const definitions = extractFormDefinitions(await readTextLimited(resp, MAX_PAGE_BYTES));
+  remember(url, { definitions, expires: Date.now() + CACHE_TTL_MS });
   return definitions;
+}
+
+/**
+ * The form a submission belongs to. The ordinal sent by the browser is trusted
+ * only when that form has the submitted entity; otherwise the one form on the
+ * page with that entity that offers every submitted field is used.
+ */
+function pickDefinition(definitions, index, entity, submitted) {
+  const at = definitions[Number.isInteger(index) && index >= 0 ? index : 0];
+  if (at && (!entity || at.entity === entity)) return at;
+  if (!entity) return null;
+  const keys = submitted && typeof submitted === 'object' ? Object.keys(submitted) : [];
+  const matches = definitions.filter((d) => d
+    && d.entity === entity
+    && keys.every((k) => d.fields.some((f) => f.name === k)));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function isIsoDate(value) {
@@ -203,6 +252,8 @@ function buildRecord(definition, submitted) {
 module.exports = {
   DENIED_FIELDS,
   definitionUrl,
+  originAllowed,
+  pickDefinition,
   extractFormDefinitions,
   loadFormDefinitions,
   buildRecord,
