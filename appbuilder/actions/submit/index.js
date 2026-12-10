@@ -7,8 +7,12 @@
  *     "entity": "Lead",
  *     "fields": { "LastName": "…", "Company": "…" },
  *     "_sf_hp": "",            // honeypot, must stay empty
- *     "_sf_ts": 1733812345678  // when the form was rendered
+ *     "_sf_ts": 1733812345678, // when the form was rendered
+ *     "turnstileToken": "…"    // Cloudflare Turnstile widget token
  *   }
+ *
+ * When TURNSTILE_SECRET_KEY is set, every submission needs a valid Turnstile
+ * token issued on the submitting page's host.
  *
  * The entity and fields are taken from the form definition published on that
  * page (see shared/form-definition.js), never from the request alone.
@@ -17,6 +21,7 @@
 const { createRecord, missingConfig } = require('../shared/salesforce');
 const { createLogger } = require('../shared/logger');
 const rateLimit = require('../shared/rate-limit');
+const { verifyTurnstile } = require('../shared/turnstile');
 const {
   buildRecord,
   definitionUrl,
@@ -89,6 +94,22 @@ async function main(params, deps = {}) {
   const url = definitionUrl(input.form?.url, params.ALLOWED_FORM_ORIGINS);
   if (!url) {
     return jsonResponse(400, { status: 'failure', message: 'This form is not allowed to submit here.' });
+  }
+
+  const turnstileSecret = String(params.TURNSTILE_SECRET_KEY || '').trim();
+  if (turnstileSecret) {
+    const check = await (deps.verifyTurnstile || verifyTurnstile)({
+      secret: turnstileSecret,
+      token: input.turnstileToken,
+      remoteIp: rateLimit.clientIp(params),
+      expectedHostname: new URL(url).hostname,
+    });
+    if (!check.success) {
+      logger.warn(`Turnstile rejected submission (${check.reason})`);
+      return jsonResponse(403, { status: 'failure', message: 'Please complete the verification and try again.' });
+    }
+  } else {
+    logger.warn('TURNSTILE_SECRET_KEY is not set; submissions are not captcha-verified');
   }
 
   let definition;

@@ -81,13 +81,14 @@ function escapeHtml(value) {
  * @param {{ entity: string, title?: string, submitUrl: string, fields: object[] }} opts
  */
 export function buildFormDefinition({
-  entity, title, submitUrl, fields,
+  entity, title, submitUrl, fields, turnstileSiteKey,
 }) {
   return {
     entity,
     title: title || `${entity} form`,
     submit: submitUrl,
     submitLabel: 'Submit',
+    ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
     fields: fields.map((f) => ({
       name: f.name,
       label: f.label || f.name,

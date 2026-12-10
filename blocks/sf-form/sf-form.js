@@ -19,6 +19,10 @@
  *   First Name | FirstName | text | required |
  */
 
+import { getMetadata, loadScript } from '../../scripts/aem.js';
+
+const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+
 function textOf(cell) {
   return (cell?.textContent || '').trim();
 }
@@ -45,6 +49,7 @@ function parseJsonDefinition(block) {
       title: data.title ? String(data.title) : '',
       submitUrl: String(data.submit || data.submitUrl || data.action || ''),
       submitLabel: String(data.submitLabel || 'Submit'),
+      turnstileSiteKey: String(data.turnstileSiteKey || ''),
       fields: data.fields.map((f) => ({
         label: f.label || f.name,
         name: f.name,
@@ -157,6 +162,25 @@ function setStatus(el, type, message) {
   el.textContent = message;
 }
 
+/**
+ * Render a Cloudflare Turnstile widget into `container`.
+ * @returns {Promise<{ token: () => string, reset: () => void } | null>}
+ */
+async function renderTurnstile(container, siteKey) {
+  await loadScript(TURNSTILE_SRC, { async: '', defer: '' });
+  const { turnstile } = window;
+  if (!turnstile) return null;
+  const widgetId = turnstile.render(container, {
+    sitekey: siteKey,
+    action: 'sf-form',
+    appearance: 'interaction-only',
+  });
+  return {
+    token: () => turnstile.getResponse(widgetId) || '',
+    reset: () => turnstile.reset(widgetId),
+  };
+}
+
 function honeypot() {
   const wrap = document.createElement('div');
   wrap.className = 'sf-form-hp';
@@ -233,6 +257,16 @@ export default function decorate(block) {
   submit.type = 'submit';
   submit.textContent = def.submitLabel || 'Submit';
   actions.append(submit);
+  const siteKey = def.turnstileSiteKey || getMetadata('turnstile-site-key');
+  let captcha = null;
+  if (siteKey) {
+    const widget = document.createElement('div');
+    widget.className = 'sf-form-captcha';
+    form.append(widget);
+    renderTurnstile(widget, siteKey)
+      .then((handle) => { captcha = handle; })
+      .catch(() => {});
+  }
   form.append(actions);
 
   const status = document.createElement('p');
@@ -248,6 +282,10 @@ export default function decorate(block) {
       return;
     }
     if (!form.reportValidity()) return;
+    if (siteKey && !captcha?.token()) {
+      setStatus(status, 'error', 'Verification is still running. Please wait a moment and submit again.');
+      return;
+    }
 
     const fieldNames = new Set(def.fields.map((f) => f.name));
     const values = {};
@@ -260,6 +298,7 @@ export default function decorate(block) {
       fields: values,
       _sf_hp: trap.input.value,
       _sf_ts: renderedAt,
+      ...(captcha ? { turnstileToken: captcha.token() } : {}),
     };
 
     submit.disabled = true;
@@ -290,6 +329,7 @@ export default function decorate(block) {
     } catch (error) {
       setStatus(status, 'error', error.message);
     } finally {
+      captcha?.reset();
       submit.disabled = false;
     }
   });

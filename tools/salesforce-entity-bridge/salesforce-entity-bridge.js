@@ -56,6 +56,7 @@ function setStatus(node, message = '', type = 'info') {
     settings: {
       appBuilderUrl: '',
       imsOrgId: '',
+      turnstileSiteKey: '',
     },
     entities: [],
     entityFilter: '',
@@ -385,6 +386,7 @@ function setStatus(node, message = '', type = 'info') {
       title: titleInput.value.trim() || `${state.selectedEntity.label} form`,
       submitUrl,
       fields,
+      turnstileSiteKey: state.settings.turnstileSiteKey,
     });
     state.result = html;
     state.resultMeta = {
@@ -498,6 +500,12 @@ function setStatus(node, message = '', type = 'info') {
     spellcheck: 'false',
     placeholder: 'XXXXXXXXXXXXXXXXXXXXXXXX@AdobeOrg',
   });
+  const turnstileInput = el('input', {
+    type: 'text',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    placeholder: '0x4AAAAAAA…',
+  });
   const appBuilderInput = el('input', {
     type: 'url',
     autocomplete: 'off',
@@ -512,6 +520,7 @@ function setStatus(node, message = '', type = 'info') {
     const { settings } = state;
     appBuilderInput.value = settings.appBuilderUrl;
     imsOrgInput.value = settings.imsOrgId;
+    turnstileInput.value = settings.turnstileSiteKey || '';
     if (settings.legacySecrets) {
       setStatus(
         settingsStatus,
@@ -525,6 +534,7 @@ function setStatus(node, message = '', type = 'info') {
     return {
       appBuilderUrl: appBuilderInput.value.trim().replace(/\/+$/, ''),
       imsOrgId: imsOrgInput.value.trim(),
+      turnstileSiteKey: turnstileInput.value.trim(),
     };
   }
 
@@ -612,6 +622,7 @@ function setStatus(node, message = '', type = 'info') {
       { onsubmit: onSave },
       field('App Builder base URL', appBuilderInput, el('span', { class: 'hint' }, 'Package URL that exposes /entities, /describe, and /submit')),
       field('IMS org ID', imsOrgInput, el('span', { class: 'hint' }, 'The Adobe org that owns the App Builder project. Authors must belong to it.')),
+      field('Turnstile site key', turnstileInput, el('span', { class: 'hint' }, 'Public Cloudflare Turnstile key added to new forms. The secret key goes in the App Builder .env.')),
       el('div', { class: 'actions' }, saveBtn, testBtn),
       settingsStatus,
     ),

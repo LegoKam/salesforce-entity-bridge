@@ -92,7 +92,7 @@ Bootstrap refresh token
 | Endpoint | Caller | Protection |
 | --- | --- | --- |
 | `/entities`, `/describe` | Authors in the plugin | `require-adobe-auth: true`: the gateway validates the author’s IMS token and membership of the org in `x-gw-ims-org-id`. The action also requires that org to be in `ALLOWED_IMS_ORG_IDS`. |
-| `/submit` | Anonymous site visitors | Server-side allowlist, honeypot + minimum fill time, per-IP rate limit. |
+| `/submit` | Anonymous site visitors | Server-side allowlist, Cloudflare Turnstile, honeypot + minimum fill time, per-IP rate limit. |
 | `/oauth-callback` | Admin’s browser, redirected by Salesforce | `SALESFORCE_OAUTH_STATE` must match. |
 
 `/submit` never trusts the entity or field list in the request. The block sends the page URL and the block’s index on the page. The action then:
@@ -101,6 +101,8 @@ Bootstrap refresh token
 2. Fetches `{page}.plain.html` from that origin (cached 60 seconds) and reads the published `sf-form` JSON.
 3. Creates only that definition’s entity, with only its fields. System fields such as `Id`, `OwnerId`, `RecordTypeId`, and `CreatedById` are always dropped.
 4. Validates required fields, email format, and picklist values.
+
+When `TURNSTILE_SECRET_KEY` is set, every submission must carry a valid [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token. The action verifies it with Cloudflare and checks that it was issued on the submitting page's host; otherwise it returns `403`. The widget uses `interaction-only` appearance, so most visitors never see a challenge.
 
 A filled honeypot or a submission sooner than 2 seconds after render gets a fake success and is dropped. More than `SUBMIT_RATE_LIMIT` submissions per `SUBMIT_RATE_WINDOW_SECONDS` from one IP get `429` with `Retry-After`. Counters are stored in App Builder State; if State is unavailable, each container limits in memory.
 
@@ -178,6 +180,16 @@ Copy [`appbuilder/.env.example`](appbuilder/.env.example) to `appbuilder/.env`:
 | `ALLOWED_IMS_ORG_IDS` | IMS orgs whose authors may call `/entities` and `/describe` |
 | `ALLOWED_FORM_ORIGINS` | e.g. `https://*--{repo}--{owner}.aem.page,https://*--{repo}--{owner}.aem.live` |
 | `SUBMIT_RATE_LIMIT` / `SUBMIT_RATE_WINDOW_SECONDS` | Default 5 per 60 seconds |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret. When set, `/submit` requires a valid token |
+
+### Cloudflare Turnstile
+
+1. In the Cloudflare dashboard, open **Turnstile → Add widget**. Add the hostnames `main--{repo}--{owner}.aem.page`, `main--{repo}--{owner}.aem.live`, and your production domain, and choose **Managed** mode.
+2. Put the **secret key** in `TURNSTILE_SECRET_KEY` and redeploy (`aio app deploy`).
+3. Put the **site key** in the plugin **Settings → Turnstile site key**. New forms embed it as `turnstileSiteKey`. For forms inserted before then, add a `turnstile-site-key` row to the page metadata, or to bulk metadata for the whole site.
+4. Republish pages with forms.
+
+Deploy the secret only after the site key is on every published form; until then, those forms cannot submit.
 
 ### OAuth scope
 
@@ -189,6 +201,7 @@ In the Connected App, select only **Manage user data via APIs (api)** and **Perf
 | --- | --- |
 | `sf.app-builder-url` | Package base URL ending in `/salesforce-entity-bridge` |
 | `sf.ims-org-id` | IMS org of the App Builder project, e.g. `XXXX@AdobeOrg` |
+| `sf.turnstile-site-key` | Public Cloudflare Turnstile site key (optional) |
 
 Saving Settings removes credential rows written by earlier versions (`sf.client-secret`, `sf.refresh-token`, …). If your config ever held them, rotate the Connected App secret and revoke the refresh token in Salesforce.
 

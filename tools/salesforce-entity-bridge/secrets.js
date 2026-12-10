@@ -14,6 +14,7 @@ export const SHEET_NAME = 'secrets';
 export const KEYS = {
   appBuilderUrl: 'sf.app-builder-url',
   imsOrgId: 'sf.ims-org-id',
+  turnstileSiteKey: 'sf.turnstile-site-key',
 };
 
 /** Rows written by earlier versions; removed on the next save. */

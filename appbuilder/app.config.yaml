@@ -41,7 +41,7 @@ application:
               require-adobe-auth: true
               final: true
           # Public site visitors: allowlisted by the published form definition,
-          # honeypot + timing check, and a per-IP rate limit.
+          # Cloudflare Turnstile, honeypot + timing check, and a per-IP rate limit.
           submit:
             function: actions/submit/index.js
             web: 'yes'
@@ -51,6 +51,7 @@ application:
               ALLOWED_FORM_ORIGINS: $ALLOWED_FORM_ORIGINS
               SUBMIT_RATE_LIMIT: $SUBMIT_RATE_LIMIT
               SUBMIT_RATE_WINDOW_SECONDS: $SUBMIT_RATE_WINDOW_SECONDS
+              TURNSTILE_SECRET_KEY: $TURNSTILE_SECRET_KEY
               SALESFORCE_INSTANCE_URL: $SALESFORCE_INSTANCE_URL
               SALESFORCE_CONSUMER_KEY: $SALESFORCE_CONSUMER_KEY
               SALESFORCE_CONSUMER_SECRET: $SALESFORCE_CONSUMER_SECRET

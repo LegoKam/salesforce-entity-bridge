@@ -227,6 +227,85 @@ describe('POST /submit', () => {
   });
 });
 
+describe('Cloudflare Turnstile', () => {
+  beforeEach(() => {
+    _clearCache();
+    rateLimit._resetMemory();
+  });
+
+  const { verifyTurnstile } = require('../actions/shared/turnstile');
+
+  function siteverify(result, calls = []) {
+    return async (url, init) => {
+      calls.push({ url, body: new URLSearchParams(init.body) });
+      return { json: async () => result };
+    };
+  }
+
+  it('verifies the token with Cloudflare and checks the hostname', async () => {
+    const calls = [];
+    const ok = await verifyTurnstile({
+      secret: 'sec',
+      token: 'tok',
+      remoteIp: '203.0.113.7',
+      expectedHostname: 'main--site--org.aem.live',
+      fetchImpl: siteverify({ success: true, hostname: 'main--site--org.aem.live' }, calls),
+    });
+    assert.deepEqual(ok, { success: true });
+    assert.equal(calls[0].body.get('secret'), 'sec');
+    assert.equal(calls[0].body.get('response'), 'tok');
+    assert.equal(calls[0].body.get('remoteip'), '203.0.113.7');
+
+    const wrongHost = await verifyTurnstile({
+      secret: 'sec',
+      token: 'tok',
+      expectedHostname: 'main--site--org.aem.live',
+      fetchImpl: siteverify({ success: true, hostname: 'evil.com' }),
+    });
+    assert.equal(wrongHost.success, false);
+
+    const rejected = await verifyTurnstile({
+      secret: 'sec', token: 'tok', fetchImpl: siteverify({ success: false, 'error-codes': ['timeout-or-duplicate'] }),
+    });
+    assert.deepEqual(rejected, { success: false, reason: 'timeout-or-duplicate' });
+
+    const missing = await verifyTurnstile({ secret: 'sec', token: '', fetchImpl: assert.fail });
+    assert.equal(missing.success, false);
+  });
+
+  it('requires a valid token when TURNSTILE_SECRET_KEY is set', async () => {
+    const seen = [];
+    const deps = (success) => ({
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      verifyTurnstile: async (args) => {
+        seen.push(args);
+        return { success, reason: 'test' };
+      },
+      createRecord: async () => ({ id: '00Q1' }),
+    });
+    const params = (token) => ({
+      ...request(validBody({ turnstileToken: token })),
+      TURNSTILE_SECRET_KEY: 'sec',
+    });
+
+    assert.equal((await main(params('bad'), deps(false))).statusCode, 403);
+    assert.equal((await main(params('good'), deps(true))).statusCode, 201);
+    assert.equal(seen[1].token, 'good');
+    assert.equal(seen[1].expectedHostname, 'main--site--org.aem.live');
+  });
+
+  it('skips verification when no secret is configured', async () => {
+    const res = await main(request(validBody()), {
+      fetchImpl: fakeFetch(pageHtml(DEFINITION)),
+      store: memoryStore(),
+      verifyTurnstile: async () => assert.fail('should not verify'),
+      createRecord: async () => ({ id: '00Q1' }),
+    });
+    assert.equal(res.statusCode, 201);
+  });
+});
+
 describe('IMS org allowlist for authoring actions', () => {
   it('requires x-gw-ims-org-id to be allowlisted and fails closed', () => {
     const headers = { 'x-gw-ims-org-id': 'ABC@AdobeOrg' };

@@ -77,6 +77,7 @@ async function hit(params, {
 
 module.exports = {
   hit,
+  clientIp,
   clientKey,
   _resetMemory: () => memory.clear(),
 };

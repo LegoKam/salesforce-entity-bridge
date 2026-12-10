@@ -13,7 +13,7 @@ Runtime actions for the plugin and the `sf-form` block. Replace `{namespace}` wi
 | ------ | ---- | ------- |
 | `entities` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | List createable sObjects |
 | `describe` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | Fields of one sObject |
-| `submit` | Public: published-form allowlist, honeypot, rate limit | Create a record |
+| `submit` | Public: published-form allowlist, Turnstile (when `TURNSTILE_SECRET_KEY` is set), honeypot, rate limit | Create a record |
 | `oauth-callback` | Public: OAuth `state` | Exchange the code for a refresh token |
 
 All actions use `nodejs:20` and `LOG_LEVEL: info`. See the Security section of the [root README](../README.md#security) for how `/submit` validates submissions.
