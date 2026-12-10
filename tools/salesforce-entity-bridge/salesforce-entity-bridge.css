@@ -310,16 +310,48 @@ button.quiet.is-active {
   gap: 2px;
 }
 
-.field-move {
-  min-width: 1.75rem;
-  padding: 2px 4px;
-  font-size: 13px;
-  line-height: 1.2;
+/* Burger grip: three bars drawn with one gradient. */
+.field-handle {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  background:
+    linear-gradient(
+      var(--text-subtle) 0 2px,
+      transparent 2px 5px,
+      var(--text-subtle) 5px 7px,
+      transparent 7px 10px,
+      var(--text-subtle) 10px 12px
+    )
+    center / 14px 12px no-repeat;
+  cursor: grab;
+  touch-action: none;
 }
 
-.field-move:disabled {
-  opacity: 0.35;
-  cursor: default;
+.field-handle:hover {
+  background-color: var(--surface);
+}
+
+.field-handle:active {
+  cursor: grabbing;
+}
+
+.field-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field-list li.is-dragging {
+  opacity: 0.4;
+}
+
+.field-list li.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.field-list li.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .toolbar {

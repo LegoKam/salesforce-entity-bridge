@@ -17,6 +17,8 @@ import {
   FIELD_TYPES,
   OPTION_TYPES,
   buildFormBlockHtml,
+  formDefinitionAt,
+  formDefinitionIn,
   formSummary,
   isValidDateFormat,
   selectableFields,
@@ -47,7 +49,7 @@ function setStatus(node, message = '', type = 'info') {
 
 (async function init() {
   const sdk = await DA_SDK;
-  const { context, actions } = sdk;
+  const { context, actions, capabilities } = sdk;
   const { org } = context;
   let { token } = sdk;
   window.addEventListener('message', (e) => {
@@ -75,6 +77,8 @@ function setStatus(node, message = '', type = 'info') {
     resultMeta: null,
     loadFailed: false,
     controller: null,
+    loadedForm: '', // JSON of the page's sf-form block last loaded into the picker
+    dragging: null, // apiName of the field being dragged
   };
 
   /* ---------- Shared UI bits ---------- */
@@ -141,20 +145,27 @@ function setStatus(node, message = '', type = 'info') {
   // The editors re-render the list they are rendered by, so these functions
   // reference each other; function declarations are hoisted.
   /* eslint-disable no-use-before-define */
-  function moveField(name, delta) {
-    const order = visibleFields();
-    const viewIndex = order.findIndex((f) => f.name === name);
-    if (viewIndex < 0) return;
-    const target = order[viewIndex + delta];
-    if (!target) return;
-    const from = state.fields.findIndex((f) => f.name === name);
-    const to = state.fields.findIndex((f) => f.name === target.name);
-    if (from < 0 || to < 0) return;
+  /** Move a field to just before (or after) another field. */
+  function moveFieldTo(name, targetName, after) {
+    if (name === targetName) return false;
     const copy = [...state.fields];
+    const from = copy.findIndex((f) => f.name === name);
+    if (from < 0) return false;
     const [item] = copy.splice(from, 1);
-    copy.splice(to, 0, item);
+    const to = copy.findIndex((f) => f.name === targetName);
+    if (to < 0) return false;
+    copy.splice(to + (after ? 1 : 0), 0, item);
     state.fields = copy;
     renderFields();
+    return true;
+  }
+
+  /** Keyboard reorder: one step up or down among the fields currently listed. */
+  function moveField(name, delta) {
+    const order = visibleFields();
+    const target = order[order.findIndex((f) => f.name === name) + delta];
+    if (!target || !moveFieldTo(name, target.name, delta > 0)) return;
+    fieldList.querySelector(`[data-field="${CSS.escape(name)}"] .field-handle`)?.focus();
   }
 
   /** Copy a described field so edits to its options do not touch the source list. */
@@ -259,7 +270,7 @@ function setStatus(node, message = '', type = 'info') {
     showSelectedBtn.textContent = state.showSelectedOnly ? 'Show all' : 'Show selected';
     showSelectedBtn.setAttribute('aria-pressed', state.showSelectedOnly ? 'true' : 'false');
 
-    fieldList.replaceChildren(...visible.map((f, index) => {
+    fieldList.replaceChildren(...visible.map((f) => {
       const selected = state.selected.get(f.name);
       const typeSelect = el(
         'select',
@@ -280,22 +291,19 @@ function setStatus(node, message = '', type = 'info') {
           t,
         )),
       );
-      const moveUp = el('button', {
-        type: 'button',
-        class: 'quiet field-move',
-        title: 'Move up',
-        'aria-label': `Move ${f.label} up`,
-        disabled: index === 0,
-        onclick: () => moveField(f.name, -1),
-      }, '↑');
-      const moveDown = el('button', {
-        type: 'button',
-        class: 'quiet field-move',
-        title: 'Move down',
-        'aria-label': `Move ${f.label} down`,
-        disabled: index === visible.length - 1,
-        onclick: () => moveField(f.name, 1),
-      }, '↓');
+      // A span, not a button: Firefox will not start a drag from a button.
+      const handle = el('span', {
+        class: 'field-handle',
+        role: 'button',
+        tabindex: '0',
+        title: 'Drag to reorder',
+        'aria-label': `Reorder ${f.label}. Drag, or press the up and down arrow keys.`,
+        onkeydown: (e) => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+          e.preventDefault();
+          moveField(f.name, e.key === 'ArrowUp' ? -1 : 1);
+        },
+      });
       return el(
         'li',
         { 'data-field': f.name },
@@ -330,11 +338,110 @@ function setStatus(node, message = '', type = 'info') {
             ),
           ),
         ),
-        el('div', { class: 'field-controls' }, typeSelect, moveUp, moveDown),
+        el('div', { class: 'field-controls' }, typeSelect, handle),
         selected ? fieldExtras(selected) : null,
       );
     }));
     renderConfigured();
+  }
+
+  /* ---------- Drag to reorder ---------- */
+
+  function clearDropMarker() {
+    fieldList.querySelectorAll('.drop-before, .drop-after')
+      .forEach((li) => li.classList.remove('drop-before', 'drop-after'));
+  }
+
+  /** Row under the pointer and whether the drop lands after it. */
+  function dropTarget(event) {
+    const li = event.target.closest?.('li[data-field]');
+    if (!li || li.dataset.field === state.dragging) return null;
+    const box = li.getBoundingClientRect();
+    return { li, after: event.clientY > box.top + box.height / 2 };
+  }
+
+  // Rows are draggable only while the handle is held, so text in a row's
+  // inputs can still be selected with the mouse.
+  fieldList.addEventListener('pointerdown', (event) => {
+    const li = event.target.closest?.('.field-handle')?.closest('li[data-field]');
+    if (li) li.draggable = true;
+  });
+  fieldList.addEventListener('pointerup', () => {
+    fieldList.querySelectorAll('li[draggable="true"]').forEach((li) => { li.draggable = false; });
+  });
+  fieldList.addEventListener('dragstart', (event) => {
+    const li = event.target.closest?.('li[data-field]');
+    if (!li) return;
+    state.dragging = li.dataset.field;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', state.dragging);
+    // Style after the browser has taken its drag image of the row.
+    requestAnimationFrame(() => li.classList.add('is-dragging'));
+  });
+  fieldList.addEventListener('dragover', (event) => {
+    if (!state.dragging) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const target = dropTarget(event);
+    clearDropMarker();
+    if (target) target.li.classList.add(target.after ? 'drop-after' : 'drop-before');
+  });
+  fieldList.addEventListener('dragleave', (event) => {
+    if (!fieldList.contains(event.relatedTarget)) clearDropMarker();
+  });
+  fieldList.addEventListener('drop', (event) => {
+    if (!state.dragging) return;
+    event.preventDefault();
+    const target = dropTarget(event);
+    const name = state.dragging;
+    state.dragging = null;
+    if (target) moveFieldTo(name, target.li.dataset.field, target.after);
+  });
+  fieldList.addEventListener('dragend', () => {
+    state.dragging = null;
+    clearDropMarker();
+    fieldList.querySelectorAll('li[data-field]').forEach((li) => {
+      li.draggable = false;
+      li.classList.remove('is-dragging');
+    });
+  });
+
+  /**
+   * Arrange the picker like a form already on the page: its fields first, in
+   * their saved order and ticked with their saved type, options and format,
+   * then every other field of the entity.
+   */
+  function restoreFields(saved) {
+    const rest = new Map(state.fields.map((f) => [f.name, f]));
+    state.selected = new Map();
+    const ordered = saved.fields.map((s) => {
+      // Keep a saved field even when Salesforce no longer lists it.
+      const base = rest.get(s.name) || {
+        name: s.name,
+        label: s.label,
+        type: s.type,
+        sfType: 'unknown',
+        required: s.required,
+        picklistValues: [],
+      };
+      rest.delete(s.name);
+      const copy = selectable(base);
+      state.selected.set(s.name, {
+        ...copy,
+        label: s.label,
+        type: s.type,
+        required: s.required,
+        picklistValues: OPTION_TYPES.has(s.type)
+          ? s.options.map((o) => ({ ...o }))
+          : copy.picklistValues,
+        ...(s.format ? { format: s.format } : {}),
+      });
+      return base;
+    });
+    state.fields = [...ordered, ...rest.values()];
+    state.showSelectedOnly = false;
+    state.title = saved.title || state.title;
+    titleInput.value = state.title;
   }
 
   function renderEntities() {
@@ -362,7 +469,16 @@ function setStatus(node, message = '', type = 'info') {
     }));
   }
 
-  async function onSelectEntity(entity) {
+  function loadedFormMessage(saved) {
+    const count = saved.fields.length;
+    return `Loaded the selected ${saved.entity} form: ${count} field${count === 1 ? '' : 's'} in page order.`;
+  }
+
+  /**
+   * Pick an entity and list its fields. With `saved` (the definition of a form
+   * already on the page) the fields are arranged and ticked as in that form.
+   */
+  async function onSelectEntity(entity, saved) {
     if (state.controller) state.controller.abort();
     state.selectedEntity = entity;
     state.fields = [];
@@ -382,22 +498,59 @@ function setStatus(node, message = '', type = 'info') {
         { signal: state.controller.signal },
       );
       state.fields = selectableFields(described.fields);
-      // Pre-select required fields
-      state.fields.filter((f) => f.required).forEach((f) => {
-        state.selected.set(f.name, selectable(f));
-      });
+      if (saved) {
+        restoreFields(saved);
+      } else {
+        // Pre-select required fields
+        state.fields.filter((f) => f.required).forEach((f) => {
+          state.selected.set(f.name, selectable(f));
+        });
+      }
       renderFields();
       setStatus(
         status,
-        `${state.fields.length} createable fields on ${entity.name}.`,
+        saved ? loadedFormMessage(saved) : `${state.fields.length} createable fields on ${entity.name}.`,
         'success',
       );
     } catch (error) {
-      if (error.name === 'AbortError') setStatus(status, 'Stopped.');
-      else setStatus(status, error.message, 'error');
+      if (error.name === 'AbortError') {
+        setStatus(status, 'Stopped.');
+      } else if (saved) {
+        // Salesforce is unreachable: still show the form's own fields in order.
+        restoreFields(saved);
+        renderFields();
+        setStatus(status, `Showing only the fields saved in the form. ${error.message}`, 'error');
+      } else {
+        setStatus(status, error.message, 'error');
+      }
     } finally {
       state.controller = null;
     }
+  }
+
+  /**
+   * Mirror the sf-form block selected in the editor (`saved` is null when the
+   * selection is anything else). Each form is loaded once per selection, so
+   * edits made in the picker survive unrelated document changes.
+   */
+  function syncSelectedForm(saved) {
+    if (!saved) {
+      state.loadedForm = '';
+      return;
+    }
+    if (saved.signature === state.loadedForm) return;
+    state.loadedForm = saved.signature;
+    resultSection.hidden = true;
+    if (state.selectedEntity?.name === saved.entity && state.fields.length && !state.controller) {
+      // Same entity, fields already described: rearrange without a round trip.
+      restoreFields(saved);
+      renderFields();
+      setStatus(status, loadedFormMessage(saved), 'success');
+      return;
+    }
+    const entity = state.entities.find((e) => e.name === saved.entity)
+      || { name: saved.entity, label: saved.entity };
+    onSelectEntity(entity, saved);
   }
 
   entityList.addEventListener('click', (event) => {
@@ -444,7 +597,7 @@ function setStatus(node, message = '', type = 'info') {
   }
 
   function selectedFieldsList() {
-    // Preserve the author-arranged field order from the list (↑↓).
+    // Preserve the author-arranged field order from the list.
     return state.fields
       .map((f) => state.selected.get(f.name))
       .filter(Boolean);
@@ -514,6 +667,12 @@ function setStatus(node, message = '', type = 'info') {
     setStatus(status, 'sf-form block ready. Insert it onto the page.', 'success');
   }
 
+  // Hosts with live documents report the selected block themselves; elsewhere
+  // the selected HTML is the only way to see an sf-form block.
+  const liveSelection = capabilities?.liveDocument === 1
+    && typeof actions.subscribeLiveDocument === 'function';
+  let settingsReady = false;
+
   async function refreshSelection() {
     try {
       state.selection = await actions.getSelection();
@@ -521,6 +680,7 @@ function setStatus(node, message = '', type = 'info') {
       state.selection = '';
     }
     if (state.result) renderResultActions();
+    if (!liveSelection && settingsReady) syncSelectedForm(formDefinitionIn(state.selection));
   }
 
   entitySearch.addEventListener('input', () => {
@@ -594,7 +754,7 @@ function setStatus(node, message = '', type = 'info') {
           showSelectedBtn,
         ),
       ),
-      el('p', { class: 'hint' }, 'Tick fields to include. Change the HTML type if needed. Use ↑↓ to set form order.'),
+      el('p', { class: 'hint' }, 'Tick fields to include. Change the HTML type if needed. Drag ☰ to set form order. Selecting an sf-form block on the page loads its fields here.'),
       fieldList,
       field('Form title', titleInput),
     ),
@@ -760,4 +920,14 @@ function setStatus(node, message = '', type = 'info') {
   }
   fillForm();
   renderConfigured();
+
+  // Settings are needed to describe the entity, so follow the selection last.
+  settingsReady = true;
+  if (liveSelection) {
+    actions.subscribeLiveDocument(({ html, selection }) => {
+      syncSelectedForm(formDefinitionAt(html, selection?.blockIndex));
+    });
+  } else {
+    refreshSelection();
+  }
 }());

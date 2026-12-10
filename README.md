@@ -32,7 +32,9 @@ Open **Settings** and enter the App Builder base URL and the IMS org ID of the A
 
 ### 3. Choose an entity and fields
 
-**Load entities**, filter (e.g. `lead`), select **Lead**, tick fields, and set a form title. Use **↑↓** to order fields; **Show selected** filters to checked fields so reordering is easier. Then **Build form**.
+**Load entities**, filter (e.g. `lead`), select **Lead**, tick fields, and set a form title. Drag the **☰** handle to order fields (or focus it and press the up/down arrow keys); **Show selected** filters to checked fields so reordering is easier. Then **Build form**.
+
+Selecting an existing `sf-form` block on the page loads it back into the picker: its entity, title, and fields, ticked and in the same order as the form.
 
 ![Lead selected — Fields step with Show selected and ↑↓ order](docs/screenshots/03-build-form-ready.png)
 
@@ -75,7 +77,7 @@ The Lead appears in Salesforce (e.g. Today’s Leads).
 
 - **Settings** — App Builder URL + IMS org ID in da.live `secrets` (no credentials)
 - **Load entities / describe** — createable sObjects and fields via App Builder
-- **Field picker** — choose fields, HTML types, **Show selected**, and ↑↓ order
+- **Field picker** — choose fields, HTML types, **Show selected**, and drag-to-reorder; selecting an `sf-form` block reloads its fields in form order
 - **Insert `sf-form`** — Edge Delivery authoring table + JSON definition
 - **Runtime submit** — creates Salesforce records without exposing secrets on the page
 

@@ -143,6 +143,77 @@ export function buildFormBlockHtml(opts) {
   ].join('');
 }
 
+/** Section children the editor does not count as blocks. */
+const NON_BLOCKS = new Set([
+  'default-content-wrapper', 'metadata', 'section-metadata', 'library-metadata', 'block-marker',
+]);
+
+/**
+ * Read the JSON definition out of an `sf-form` block's text.
+ * @returns {{ entity, title, fields: object[], signature: string } | null}
+ */
+export function parseFormDefinition(text) {
+  const raw = String(text || '');
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  const signature = raw.slice(start, end + 1);
+  try {
+    const data = JSON.parse(signature);
+    if (!data || typeof data !== 'object' || !data.entity || !Array.isArray(data.fields)) return null;
+    const seen = new Set();
+    const fields = data.fields
+      .filter((f) => f && f.name && !seen.has(f.name) && seen.add(f.name))
+      .map((f) => ({
+        name: String(f.name),
+        label: String(f.label || f.name),
+        type: String(f.type || 'text').toLowerCase(),
+        required: !!f.required,
+        format: String(f.format || ''),
+        options: (Array.isArray(f.options) ? f.options : [])
+          .map((o) => (typeof o === 'string' ? { value: o, label: o } : o))
+          .filter((o) => o && o.value != null && o.value !== '')
+          .map((o) => ({ value: String(o.value), label: String(o.label || o.value) })),
+      }));
+    return {
+      entity: String(data.entity),
+      title: data.title ? String(data.title) : '',
+      fields,
+      signature,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Definition of the `sf-form` block selected in the editor, from a live
+ * document snapshot (`<main>` HTML plus the zero-based block ordinal).
+ * Null when the selected block is not an sf-form.
+ */
+export function formDefinitionAt(html, blockIndex) {
+  if (!Number.isInteger(blockIndex) || blockIndex < 0) return null;
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const container = doc.querySelector('main') ?? doc.body;
+  const blocks = [...container.querySelectorAll(':scope > div > div')]
+    .filter((node) => node.classList[0] && !NON_BLOCKS.has(node.classList[0]));
+  const block = blocks[blockIndex];
+  return block?.classList[0] === 'sf-form' ? parseFormDefinition(block.textContent) : null;
+}
+
+/**
+ * Definition of an `sf-form` block inside selected HTML (`getSelection`),
+ * as a block div or as the authoring table. Null when there is none.
+ */
+export function formDefinitionIn(html) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const block = doc.querySelector('div.sf-form')
+    || [...doc.querySelectorAll('table')].find((table) => (
+      /^sf-form\b/i.test((table.querySelector('th, td')?.textContent || '').trim())
+    ));
+  return block ? parseFormDefinition(block.textContent) : null;
+}
+
 /**
  * Short human summary for the plugin result preview.
  */
