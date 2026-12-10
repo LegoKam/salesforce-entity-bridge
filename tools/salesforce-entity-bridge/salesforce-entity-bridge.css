@@ -1,12 +1,20 @@
+/* Experience Workspace (Spectrum 2, light) palette. */
 :root {
-  --text: #222;
-  --text-subtle: #6b6b6b;
-  --border: #d5d5d5;
-  --surface: #f6f6f6;
-  --accent: #00a1e0;
-  --accent-hover: #0176d3;
-  --error: #c9252d;
+  --background: #fff;
+  --text: #131313;
+  --text-subtle: #505050;
+  --border: #dadada;
+  --border-strong: #8f8f8f;
+  --surface: #f3f3f3;
+  --primary: #131313;
+  --primary-hover: #292929;
+  --accent: #3b63fb;
+  --accent-hover: #274dea;
+  --accent-subtle: #e5f0fe;
+  --error: #d73220;
+  --error-subtle: #fff0ee;
   --success: #05834e;
+  --success-subtle: #edfcf1;
   --radius: 8px;
 
   font-family: 'Adobe Clean', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -21,7 +29,7 @@
 
 body {
   margin: 0;
-  background: #fff;
+  background: var(--background);
 }
 
 [hidden] {
@@ -94,9 +102,9 @@ select,
 textarea {
   width: 100%;
   padding: 7px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--background);
 }
 
 textarea {
@@ -109,9 +117,9 @@ button,
 .button {
   display: inline-block;
   padding: 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: #fff;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: var(--background);
   font-weight: 700;
   text-align: center;
   cursor: pointer;
@@ -128,14 +136,14 @@ button:disabled {
 }
 
 button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--background);
 }
 
 button.primary:hover:not(:disabled) {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
 }
 
 button.quiet {
@@ -148,7 +156,7 @@ button.quiet {
 
 button.quiet.is-active {
   border-color: var(--accent);
-  background: #e6f5fc;
+  background: var(--accent-subtle);
   color: var(--accent-hover);
 }
 
@@ -172,7 +180,7 @@ button.quiet.is-active {
 
 .chip.is-active {
   border-color: var(--accent);
-  background: #e6f5fc;
+  background: var(--accent-subtle);
   color: var(--accent-hover);
 }
 
@@ -185,12 +193,12 @@ button.quiet.is-active {
 }
 
 .status[data-type='error'] {
-  background: #fdeceb;
+  background: var(--error-subtle);
   color: var(--error);
 }
 
 .status[data-type='success'] {
-  background: #e8f6ef;
+  background: var(--success-subtle);
   color: var(--success);
 }
 
@@ -242,7 +250,7 @@ button.quiet.is-active {
 }
 
 .entity-list button.is-active {
-  background: #e6f5fc;
+  background: var(--accent-subtle);
   font-weight: 700;
   color: var(--accent-hover);
 }
@@ -277,6 +285,7 @@ button.quiet.is-active {
 
 .field-list input[type='checkbox'] {
   width: auto;
+  accent-color: var(--primary);
   margin-top: 2px;
   flex: none;
 }
