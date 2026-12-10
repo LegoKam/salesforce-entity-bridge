@@ -64,22 +64,28 @@ function missingConfig(params) {
 }
 
 /**
- * Entities this deployment may read or write: `ALLOWED_ENTITIES` (comma
- * separated), or the default `SALESFORCE_OBJECT_NAME` when that is not set.
- * Empty means nothing is allowed.
+ * Optional deployment-wide cap on the entities that may be read or written:
+ * `ALLOWED_ENTITIES` (comma separated). Empty means no cap: the plugin
+ * Settings decide which entities authors are offered, and /submit creates
+ * the entity of the published form definition.
  */
 function allowedEntities(params) {
   const listed = String(params.ALLOWED_ENTITIES || '')
     .split(',')
     .map(safeName)
     .filter(Boolean);
-  return listed.length ? [...new Set(listed)] : [safeName(params.SALESFORCE_OBJECT_NAME)].filter(Boolean);
+  return [...new Set(listed)];
 }
 
-/** The allowed entity's canonical spelling, or '' when it is not allowed. */
+/**
+ * The entity name to use with Salesforce, or '' when `ALLOWED_ENTITIES` is
+ * set and does not include it.
+ */
 function matchEntity(params, name) {
+  const allowed = allowedEntities(params);
+  if (!allowed.length) return safeName(name);
   const wanted = String(name || '').toLowerCase();
-  return allowedEntities(params).find((e) => e.toLowerCase() === wanted) || '';
+  return allowed.find((e) => e.toLowerCase() === wanted) || '';
 }
 
 function cacheKey(params) {

@@ -11,9 +11,9 @@ Runtime actions for the plugin and the `sf-form` block. Replace `{namespace}` wi
 
 | Action | Auth | Purpose |
 | ------ | ---- | ------- |
-| `entities` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | List createable sObjects in `ALLOWED_ENTITIES` |
+| `entities` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | List createable sObjects, limited to the plugin Settings list and to `ALLOWED_ENTITIES` when set |
 | `describe` | IMS token + `x-gw-ims-org-id` in `ALLOWED_IMS_ORG_IDS` | Creatable fields of one allowed sObject |
-| `submit` | Public: published-form allowlist, entity allowlist, Origin check, Turnstile (required), honeypot, rate limit | Create a record |
+| `submit` | Public: published-form allowlist, optional entity allowlist, Origin check, Turnstile (required), honeypot, rate limit | Create a record |
 | `oauth-callback` | Public: OAuth `state` | One-time setup; remove after the token is stored |
 
 All actions use `nodejs:22` and `LOG_LEVEL: info`. See the Security section of the [root README](../README.md#security) for how `/submit` validates submissions.

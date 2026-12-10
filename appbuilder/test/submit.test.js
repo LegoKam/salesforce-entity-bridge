@@ -313,6 +313,20 @@ describe('submit hardening', () => {
     assert.equal(res.statusCode, 403);
   });
 
+  it('creates the published entity when ALLOWED_ENTITIES is not set', async () => {
+    const contact = { ...DEFINITION, entity: 'Contact' };
+    let created = '';
+    const res = await main({ ...request(validBody({ entity: 'Contact' })), ALLOWED_ENTITIES: '' }, deps({
+      fetchImpl: fakeFetch(pageHtml(contact)),
+      createRecord: async (_params, entity) => {
+        created = entity;
+        return { id: '0031' };
+      },
+    }));
+    assert.equal(res.statusCode, 201);
+    assert.equal(created, 'Contact');
+  });
+
   it('does not return the Salesforce record id to visitors', async () => {
     const res = await main(request(validBody()), deps());
     assert.equal(res.statusCode, 201);
@@ -354,12 +368,14 @@ describe('submit hardening', () => {
 });
 
 describe('Salesforce helpers', () => {
-  it('limits entities to ALLOWED_ENTITIES, falling back to the default object', () => {
+  it('limits entities to ALLOWED_ENTITIES only when it is set', () => {
     assert.deepEqual(allowedEntities({ ALLOWED_ENTITIES: 'Lead, Contact' }), ['Lead', 'Contact']);
-    assert.deepEqual(allowedEntities({ SALESFORCE_OBJECT_NAME: 'Lead' }), ['Lead']);
+    assert.deepEqual(allowedEntities({ SALESFORCE_OBJECT_NAME: 'Lead' }), []);
     assert.deepEqual(allowedEntities({}), []);
     assert.equal(matchEntity({ ALLOWED_ENTITIES: 'Lead' }, 'lead'), 'Lead');
     assert.equal(matchEntity({ ALLOWED_ENTITIES: 'Lead' }, 'User'), '');
+    assert.equal(matchEntity({}, 'Account'), 'Account');
+    assert.equal(matchEntity({}, 'Lead/../x'), 'Leadx');
   });
 
   it('never lets the request body override deployed inputs', () => {

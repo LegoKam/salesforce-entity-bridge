@@ -124,7 +124,9 @@ Bootstrap refresh token
 3. Creates only that definition’s entity, with only its fields. System fields such as `Id`, `OwnerId`, `RecordTypeId`, and `CreatedById` are always dropped.
 4. Validates required fields, email format, and picklist values.
 
-`/submit` only creates entities in `ALLOWED_ENTITIES` (default: `SALESFORCE_OBJECT_NAME`), and `/entities` and `/describe` only expose those, whatever a page or the plugin Settings say. Every submission must carry a valid [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token. The action verifies it with Cloudflare and checks that it was issued on the submitting page's host; otherwise it returns `403`. The widget uses `interaction-only` appearance, so most visitors never see a challenge.
+Which entities authors are offered is set in the plugin **Settings → Entities**, and `/submit` creates the entity of the published form. To cap a deployment on the server as well, set the optional `ALLOWED_ENTITIES`: `/submit` then only creates those entities, and `/entities` and `/describe` only expose them, whatever a page or the Settings say.
+
+Every submission must carry a valid [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token. The action verifies it with Cloudflare and checks that it was issued on the submitting page's host; otherwise it returns `403`. The widget uses `interaction-only` appearance, so most visitors never see a challenge.
 
 A filled honeypot or a submission sooner than 2 seconds after render gets a fake success and is dropped. More than `SUBMIT_RATE_LIMIT` submissions per `SUBMIT_RATE_WINDOW_SECONDS` from one IP get `429` with `Retry-After`. Counters are stored in App Builder State; if State is unavailable, each container limits in memory.
 
@@ -207,7 +209,7 @@ Copy [`appbuilder/.env.example`](appbuilder/.env.example) to `appbuilder/.env`:
 | `SUBMIT_RATE_LIMIT` / `SUBMIT_RATE_WINDOW_SECONDS` | Default 5 per 60 seconds |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret. `/submit` requires a valid token and refuses to run without it |
 | `ALLOW_INSECURE_SUBMIT` | Dev only: `true` accepts submissions without Turnstile |
-| `ALLOWED_ENTITIES` | Comma-separated sObjects the integration may describe and create (default: `SALESFORCE_OBJECT_NAME`) |
+| `ALLOWED_ENTITIES` | Optional server-side cap: comma-separated sObjects the integration may describe and create. Empty means no cap; the entity list comes from the plugin Settings |
 
 ### Cloudflare Turnstile
 

@@ -40,7 +40,8 @@ async function main(params) {
   try {
     const { objectName: defaultObject } = credentials(params);
     const data = await sfFetch(params, '/sobjects');
-    // The deployment's allowlist is the ceiling; the plugin's `only` can narrow it further.
+    // `only` is the entity list from the plugin Settings. ALLOWED_ENTITIES,
+    // when set, is a ceiling on top of it.
     const allowed = allowedEntities(params).map((e) => e.toLowerCase());
     const { only } = parseJsonBody(params);
     const wanted = (Array.isArray(only) ? only : [])
@@ -49,7 +50,7 @@ async function main(params) {
       .filter(Boolean);
     let entities = (data.sobjects || [])
       .filter((s) => s.createable && s.queryable && !s.deprecatedAndHidden)
-      .filter((s) => allowed.includes(String(s.name).toLowerCase()))
+      .filter((s) => !allowed.length || allowed.includes(String(s.name).toLowerCase()))
       .filter((s) => !wanted.length
         || wanted.includes(String(s.name).toLowerCase())
         || wanted.includes(String(s.label).toLowerCase()))

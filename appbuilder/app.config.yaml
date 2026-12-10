@@ -43,7 +43,7 @@ application:
               require-adobe-auth: true
               final: true
           # Public site visitors: allowlisted by the published form definition,
-          # entity allowlist, Origin check, Cloudflare Turnstile (required),
+          # optional entity allowlist, Origin check, Cloudflare Turnstile (required),
           # honeypot + timing check, and a per-IP rate limit.
           submit:
             function: actions/submit/index.js

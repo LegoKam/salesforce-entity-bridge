@@ -15,8 +15,8 @@
  * page's host. Only set ALLOW_INSECURE_SUBMIT=true on a throwaway dev
  * deployment to run without it.
  *
- * Only entities in ALLOWED_ENTITIES (or the default SALESFORCE_OBJECT_NAME)
- * can be created, whatever a page's form definition says.
+ * When ALLOWED_ENTITIES is set, only those entities can be created, whatever
+ * a page's form definition says.
  *
  * The entity and fields are taken from the form definition published on that
  * page (see shared/form-definition.js), never from the request alone.
