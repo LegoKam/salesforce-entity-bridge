@@ -253,22 +253,76 @@ function setStatus(el, type, message) {
   el.textContent = message;
 }
 
+const TURNSTILE_WAIT_MS = 20000;
+
+let turnstileApi = null;
+
+/**
+ * Load the Turnstile script once per page. Several forms share one promise:
+ * `loadScript` resolves at once for a script tag that exists but is still
+ * loading, which would leave later forms without `window.turnstile`.
+ */
+function loadTurnstile() {
+  if (!turnstileApi) {
+    turnstileApi = loadScript(TURNSTILE_SRC, { async: '', defer: '' })
+      .then(() => window.turnstile || null);
+  }
+  return turnstileApi;
+}
+
 /**
  * Render a Cloudflare Turnstile widget into `container`.
- * @returns {Promise<{ token: () => string, reset: () => void } | null>}
+ *
+ * `token()` resolves with a fresh token, waiting for a challenge that is still
+ * running, and resolves with '' if the challenge fails or takes too long.
+ * @returns {Promise<{ token: () => Promise<string>, reset: () => void, error: () => string }>}
  */
 async function renderTurnstile(container, siteKey) {
-  await loadScript(TURNSTILE_SRC, { async: '', defer: '' });
-  const { turnstile } = window;
-  if (!turnstile) return null;
+  const turnstile = await loadTurnstile();
+  if (!turnstile) throw new Error('Turnstile did not load');
+
+  let current = '';
+  let lastError = '';
+  let waiters = [];
+  const settle = (value) => {
+    waiters.forEach((resolve) => resolve(value));
+    waiters = [];
+  };
+
   const widgetId = turnstile.render(container, {
     sitekey: siteKey,
     action: 'sf-form',
     appearance: 'interaction-only',
+    retry: 'auto',
+    'refresh-expired': 'auto',
+    callback: (token) => {
+      current = token;
+      lastError = '';
+      settle(token);
+    },
+    'expired-callback': () => { current = ''; },
+    'timeout-callback': () => { current = ''; },
+    'error-callback': (code) => {
+      current = '';
+      lastError = String(code || 'unknown');
+      settle('');
+      return true; // handled here; Turnstile keeps retrying on its own
+    },
   });
+
   return {
-    token: () => turnstile.getResponse(widgetId) || '',
-    reset: () => turnstile.reset(widgetId),
+    token: () => {
+      if (current) return Promise.resolve(current);
+      return new Promise((resolve) => {
+        waiters.push(resolve);
+        setTimeout(() => resolve(''), TURNSTILE_WAIT_MS);
+      });
+    },
+    reset: () => {
+      current = '';
+      turnstile.reset(widgetId);
+    },
+    error: () => lastError,
   };
 }
 
@@ -360,14 +414,12 @@ export default function decorate(block) {
   submit.textContent = def.submitLabel || 'Submit';
   actions.append(submit);
   const siteKey = def.turnstileSiteKey || getMetadata('turnstile-site-key');
-  let captcha = null;
+  let captchaReady = null;
   if (siteKey) {
     const widget = document.createElement('div');
     widget.className = 'sf-form-captcha';
     form.append(widget);
-    renderTurnstile(widget, siteKey)
-      .then((handle) => { captcha = handle; })
-      .catch(() => {});
+    captchaReady = renderTurnstile(widget, siteKey).catch(() => null);
   }
   form.append(actions);
 
@@ -384,9 +436,25 @@ export default function decorate(block) {
       return;
     }
     if (!form.reportValidity()) return;
-    if (siteKey && !captcha?.token()) {
-      setStatus(status, 'error', 'Verification is still running. Please wait a moment and submit again.');
-      return;
+
+    submit.disabled = true;
+    let captcha = null;
+    let turnstileToken = '';
+    if (captchaReady) {
+      setStatus(status, 'info', 'Checking you are human…');
+      captcha = await captchaReady;
+      turnstileToken = captcha ? await captcha.token() : '';
+      if (!turnstileToken) {
+        const code = captcha?.error();
+        setStatus(
+          status,
+          'error',
+          `We could not verify your browser${code ? ` (Cloudflare error ${code})` : ''}. `
+          + 'Complete the check below if one is shown, or turn off ad blockers and privacy extensions for this page, then submit again.',
+        );
+        submit.disabled = false;
+        return;
+      }
     }
 
     const values = {};
@@ -397,10 +465,9 @@ export default function decorate(block) {
       fields: values,
       _sf_hp: trap.input.value,
       _sf_ts: renderedAt,
-      ...(captcha ? { turnstileToken: captcha.token() } : {}),
+      ...(turnstileToken ? { turnstileToken } : {}),
     };
 
-    submit.disabled = true;
     setStatus(status, 'info', 'Submitting to Salesforce…');
 
     try {
