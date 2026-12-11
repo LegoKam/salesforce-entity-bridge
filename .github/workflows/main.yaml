@@ -14,8 +14,9 @@ jobs:
       with:
         node-version: 22
     - run: npm ci
-    - run: npm run lint
+    # Before lint: eslint resolves the App Builder actions' imports from here.
     - run: npm --prefix appbuilder ci
+    - run: npm run lint
     - run: npm test
     - run: npm audit --omit=dev --audit-level=high
     - run: npm --prefix appbuilder audit --omit=dev --audit-level=high
