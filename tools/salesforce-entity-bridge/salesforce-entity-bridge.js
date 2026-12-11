@@ -102,6 +102,16 @@ function setStatus(node, message = '', type = 'info') {
     placeholder: 'Form title (optional)',
     autocomplete: 'off',
   });
+  const successInput = el('input', {
+    type: 'text',
+    placeholder: 'Thank you. Your submission was received.',
+    autocomplete: 'off',
+  });
+  const errorInput = el('input', {
+    type: 'text',
+    placeholder: 'The message from the server',
+    autocomplete: 'off',
+  });
   const selectRequiredBtn = el('button', { type: 'button', class: 'quiet' }, 'Select required');
   const selectAllBtn = el('button', { type: 'button', class: 'quiet' }, 'Select all');
   const clearFieldsBtn = el('button', { type: 'button', class: 'quiet' }, 'Clear');
@@ -446,6 +456,8 @@ function setStatus(node, message = '', type = 'info') {
     state.showSelectedOnly = false;
     state.title = saved.title || state.title;
     titleInput.value = state.title;
+    successInput.value = saved.successMessage || '';
+    errorInput.value = saved.errorMessage || '';
   }
 
   function renderEntities() {
@@ -536,8 +548,11 @@ function setStatus(node, message = '', type = 'info') {
    * Mirror the sf-form block selected in the editor (`saved` is null when the
    * selection is anything else). Each form is loaded once per selection, so
    * edits made in the picker survive unrelated document changes.
+   *
+   * The entity list is loaded first when it has not been yet, so the form's
+   * entity is shown selected in step 1 as if the author had picked it.
    */
-  function syncSelectedForm(saved) {
+  async function syncSelectedForm(saved) {
     if (!saved) {
       state.loadedForm = '';
       return;
@@ -545,16 +560,34 @@ function setStatus(node, message = '', type = 'info') {
     if (saved.signature === state.loadedForm) return;
     state.loadedForm = saved.signature;
     resultSection.hidden = true;
+    if (!state.entities.length && isConfigured(state.settings)) {
+      // eslint-disable-next-line no-use-before-define
+      await onLoadEntities();
+      // Another block was selected while the entities were loading.
+      if (state.loadedForm !== saved.signature) return;
+    }
+    const listed = state.entities.find((e) => e.name === saved.entity);
+    if (listed && !filteredEntities().includes(listed)) {
+      // Do not let a leftover filter hide the form's entity.
+      state.entityFilter = '';
+      entitySearch.value = '';
+    }
+    const showSelected = () => entityList
+      .querySelector(`[data-entity="${CSS.escape(saved.entity)}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
     if (state.selectedEntity?.name === saved.entity && state.fields.length && !state.controller) {
       // Same entity, fields already described: rearrange without a round trip.
+      if (listed) state.selectedEntity = listed;
+      renderEntities();
+      showSelected();
       restoreFields(saved);
       renderFields();
       setStatus(status, loadedFormMessage(saved), 'success');
       return;
     }
-    const entity = state.entities.find((e) => e.name === saved.entity)
-      || { name: saved.entity, label: saved.entity };
-    onSelectEntity(entity, saved);
+    const pending = onSelectEntity(listed || { name: saved.entity, label: saved.entity }, saved);
+    showSelected();
+    await pending;
   }
 
   entityList.addEventListener('click', (event) => {
@@ -652,6 +685,8 @@ function setStatus(node, message = '', type = 'info') {
     const html = buildFormBlockHtml({
       entity: state.selectedEntity.name,
       title: titleInput.value.trim() || `${state.selectedEntity.label} form`,
+      successMessage: successInput.value,
+      errorMessage: errorInput.value,
       submitUrl,
       fields,
       turnstileSiteKey: state.settings.turnstileSiteKey,
@@ -761,6 +796,8 @@ function setStatus(node, message = '', type = 'info') {
       el('p', { class: 'hint' }, 'Tick fields to include. Change the HTML type if needed. Drag ☰ to set form order. Selecting an sf-form block on the page loads its fields here.'),
       fieldList,
       field('Form title', titleInput),
+      field('Success message', successInput, el('span', { class: 'hint' }, 'Shown to visitors after the form is submitted. Leave blank for the default.')),
+      field('Failed message', errorInput, el('span', { class: 'hint' }, 'Shown when a submission fails. If the visitor can fix it (a rejected value, too many attempts), the reason is added after it. Leave blank to show only the reason.')),
     ),
     buildBtn,
     status,

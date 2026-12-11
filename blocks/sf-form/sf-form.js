@@ -50,6 +50,8 @@ function parseJsonDefinition(block) {
       title: data.title ? String(data.title) : '',
       submitUrl: String(data.submit || data.submitUrl || data.action || ''),
       submitLabel: String(data.submitLabel || 'Submit'),
+      successMessage: String(data.successMessage || '').trim(),
+      errorMessage: String(data.errorMessage || '').trim(),
       turnstileSiteKey: String(data.turnstileSiteKey || ''),
       fields: data.fields.map((f) => ({
         label: f.label || f.name,
@@ -548,9 +550,14 @@ export default function decorate(block) {
         data = { message: text };
       }
       if (!resp.ok || data?.status === 'failure') {
-        throw new Error(data?.error || data?.message || `Submit failed (${resp.status})`);
+        const reason = data?.error || data?.message || `Submit failed (${resp.status})`;
+        // With an author's failed message, the server's reason is kept only
+        // when it tells the visitor what to fix (a bad value, too many tries).
+        const fixable = resp.status === 400 || resp.status === 429;
+        const parts = def.errorMessage ? [def.errorMessage, fixable ? reason : ''] : [reason];
+        throw new Error(parts.filter(Boolean).join(' '));
       }
-      setStatus(status, 'success', data?.message || 'Thank you. Your submission was received.');
+      setStatus(status, 'success', def.successMessage || data?.message || 'Thank you. Your submission was received.');
       form.reset();
       controls.forEach(({ built }) => built.reset?.());
       if (captcha) {
@@ -560,7 +567,8 @@ export default function decorate(block) {
         widget.hidden = true;
       }
     } catch (error) {
-      setStatus(status, 'error', error.message);
+      // A network failure (TypeError) has no message worth showing a visitor.
+      setStatus(status, 'error', (error instanceof TypeError && def.errorMessage) || error.message);
       // The token is used up; check again so the visitor can retry.
       captcha?.reset();
     } finally {

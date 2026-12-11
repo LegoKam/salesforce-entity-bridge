@@ -93,16 +93,22 @@ function escapeHtml(value) {
 
 /**
  * Compact JSON definition consumed by `blocks/sf-form`.
- * @param {{ entity: string, title?: string, submitUrl: string, fields: object[] }} opts
+ * @param {{ entity: string, title?: string, submitUrl: string, fields: object[],
+ *   successMessage?: string, errorMessage?: string }} opts
  */
 export function buildFormDefinition({
-  entity, title, submitUrl, fields, turnstileSiteKey,
+  entity, title, submitUrl, fields, turnstileSiteKey, successMessage, errorMessage,
 }) {
+  const success = String(successMessage || '').trim();
+  const failure = String(errorMessage || '').trim();
   return {
     entity,
     title: title || `${entity} form`,
     submit: submitUrl,
     submitLabel: 'Submit',
+    // Shown by the block after a submission; its own wording applies when unset.
+    ...(success ? { successMessage: success } : {}),
+    ...(failure ? { errorMessage: failure } : {}),
     ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
     fields: fields.map((f) => ({
       name: f.name,
@@ -150,7 +156,8 @@ const NON_BLOCKS = new Set([
 
 /**
  * Read the JSON definition out of an `sf-form` block's text.
- * @returns {{ entity, title, fields: object[], signature: string } | null}
+ * @returns {{ entity, title, successMessage, errorMessage, fields: object[],
+ *   signature: string } | null}
  */
 export function parseFormDefinition(text) {
   const raw = String(text || '');
@@ -178,6 +185,8 @@ export function parseFormDefinition(text) {
     return {
       entity: String(data.entity),
       title: data.title ? String(data.title) : '',
+      successMessage: data.successMessage ? String(data.successMessage) : '',
+      errorMessage: data.errorMessage ? String(data.errorMessage) : '',
       fields,
       signature,
     };

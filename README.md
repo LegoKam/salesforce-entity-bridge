@@ -41,13 +41,15 @@ Open **Settings** and fill in:
 
 **Load entities**, filter (e.g. `lead`), and select **Lead**. Its createable fields are listed with the required ones already ticked. Tick the fields to include, change the HTML type where needed, and set a form title.
 
+Below the title, **Success message** and **Failed message** set what visitors see after submitting. Both are optional. Blank, the form says "Thank you. Your submission was received." on success and shows the reason from App Builder on failure. A failed message replaces that reason, except where the visitor can fix the problem (a rejected value, too many attempts): then the reason follows your message.
+
 - **Select required**, **Select all**, and **Clear** change the ticks in bulk.
 - **Show selected** lists only the ticked fields, which makes reordering easier; the button then reads **Show all**.
 - Drag the **☰** handle to order fields, or focus it and press the up/down arrow keys.
 
 If **Entities** is set in Settings, only those entities are listed, and any that Salesforce does not report as createable are named in the status message.
 
-Selecting an existing `sf-form` block on the page loads it back into the picker: its entity, title, and fields, ticked and in the same order as the form.
+Selecting an existing `sf-form` block on the page loads it back into the picker: its entity, title, and fields, ticked and in the same order as the form. If the entities have not been loaded yet, the plugin loads them first (as **Load entities** does) and highlights the form's entity in the list.
 
 ![Lead selected — four fields ticked, HTML types, drag handles, Show all active](docs/screenshots/03-build-form-ready.png)
 
@@ -60,7 +62,7 @@ Selected fields show extra settings under the row, depending on the HTML type:
 
 **Build form** opens a **Ready to insert** summary. **Insert at cursor** writes a DA authoring table whose first row is the block name `sf-form`. With content selected on the page, the buttons are **Replace selection** and **Insert after selection** instead. To change a form already on the page, select its block, edit the fields, build again, and choose **Replace selection**.
 
-The body cell holds JSON (`entity`, `title`, `submit`, `fields`, and `turnstileSiteKey` when one is set). In **Content** view:
+The body cell holds JSON (`entity`, `title`, `submit`, `fields`, plus `successMessage`, `errorMessage`, and `turnstileSiteKey` when they are set). In **Content** view:
 
 ![Canvas Content view — sf-form JSON block beside the plugin](docs/screenshots/04-insert-sf-form-block.png)
 
