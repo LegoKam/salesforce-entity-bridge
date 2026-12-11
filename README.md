@@ -18,11 +18,25 @@ Plugin: [`tools/salesforce-entity-bridge/`](tools/salesforce-entity-bridge/) · 
 
 ## Walkthrough
 
-### 1. Open the plugin
+Before you start, deploy the App Builder actions and fill in `appbuilder/.env` (see [Install](#install) and [Configure](#configure)).
 
-In Experience Workspace, open **Panels → Extensions → Salesforce Entity Bridge**. Until the settings are saved, the panel shows a notice and **Load entities** is disabled.
+### 1. Register the plugin
 
-### 2. Configure settings
+In da.live, open **Config → Extensions → Plugins** for the site (`https://da.live/config/edit?tab=plugins#/{owner}/{repo}`) and **Add plugin** with the title `Salesforce Entity Bridge` and the path `/tools/salesforce-entity-bridge/salesforce-entity-bridge.html`.
+
+![da.live Config — Extensions → Plugins with Salesforce Entity Bridge listed](docs/screenshots/01-register-plugin.png)
+
+### 2. Open the plugin
+
+Open a page in the canvas (`https://da.live/canvas#/{owner}/{repo}/form`) and choose **Panels → Extensions → Salesforce Entity Bridge**.
+
+![Canvas Panels menu — Extensions → Salesforce Entity Bridge](docs/screenshots/02-open-plugin.png)
+
+The panel has two steps, **1. Entity** and **2. Fields**, followed by the form title, the messages, and **Build form**. Until the settings are saved, it shows a notice and **Load entities** is disabled.
+
+![Plugin panel before any entity is loaded](docs/screenshots/03-plugin-panel.png)
+
+### 3. Configure settings
 
 Open **Settings** and fill in:
 
@@ -35,58 +49,76 @@ Open **Settings** and fill in:
 
 **Save** stores these for everyone in the org, in the da.live config (`secrets` sheet). None of them is secret. **Test connection** checks the values in the form (saved or not) by listing createable sObjects through Runtime with your Adobe sign-in.
 
-![Settings — App Builder base URL, IMS org ID, Turnstile site key, Entities](docs/screenshots/02-settings.png)
+![Settings — Test connection reports 2 createable entities](docs/screenshots/04-settings.png)
 
-### 3. Choose an entity and fields
+### 4. Load entities and pick one
 
-**Load entities**, filter (e.g. `lead`), and select **Lead**. Its createable fields are listed with the required ones already ticked. Tick the fields to include, change the HTML type where needed, and set a form title.
+Back in the panel, **Load entities**. If **Entities** is set in Settings, only those are listed, and any that Salesforce does not report as createable are named in the status message. Use the filter box to narrow a long list.
 
-Below the title, **Success message** and **Failed message** set what visitors see after submitting. Both are optional. Blank, the form says "Thank you. Your submission was received." on success and shows the reason from App Builder on failure. A failed message replaces that reason, except where the visitor can fix the problem (a rejected value, too many attempts): then the reason follows your message.
+![Entities loaded — Account and Lead](docs/screenshots/05-load-entities.png)
+
+### 5. Choose fields
+
+Select **Lead**. Its createable fields are listed with the required ones already ticked. Tick the fields to include and change the HTML type where needed.
 
 - **Select required**, **Select all**, and **Clear** change the ticks in bulk.
 - **Show selected** lists only the ticked fields, which makes reordering easier; the button then reads **Show all**.
 - Drag the **☰** handle to order fields, or focus it and press the up/down arrow keys.
 
-If **Entities** is set in Settings, only those entities are listed, and any that Salesforce does not report as createable are named in the status message.
-
-Selecting an existing `sf-form` block on the page loads it back into the picker: its entity, title, and fields, ticked and in the same order as the form. If the entities have not been loaded yet, the plugin loads them first (as **Load entities** does) and highlights the form's entity in the list.
-
-![Lead selected — four fields ticked, HTML types, drag handles, Show all active](docs/screenshots/03-build-form-ready.png)
+![Lead selected — First Name, Last Name, Company and Email ticked](docs/screenshots/06-select-fields.png)
 
 Selected fields show extra settings under the row, depending on the HTML type:
 
 - **checkbox, select, select-multiple** — an **Options** editor of value/label pairs, pre-filled from the Salesforce picklist. The value is sent to Salesforce; the label is what visitors see. A checkbox with options renders as a checkbox group (submitted as `a;b`, like a multi-select); with no options it is a single on/off box.
 - **date, datetime-local** — a **Format** such as `DD/MM/YYYY` or `DD/MM/YYYY HH:mm` (tokens `YYYY MM DD HH mm`). Visitors type the value in that format; leave it blank for the browser's date picker. Salesforce always receives ISO 8601, and date-times are sent in UTC from the visitor's local time.
 
-### 4. Insert an Edge Delivery `sf-form` block
+### 6. Set the title and messages
 
-**Build form** opens a **Ready to insert** summary. **Insert at cursor** writes a DA authoring table whose first row is the block name `sf-form`. With content selected on the page, the buttons are **Replace selection** and **Insert after selection** instead. To change a form already on the page, select its block, edit the fields, build again, and choose **Replace selection**.
+Under the field list, set the **Form title**, and optionally the **Success message** and **Failed message** that visitors see after submitting. Blank, the form says "Thank you. Your submission was received." on success and shows the reason from App Builder on failure. A failed message replaces that reason, except where the visitor can fix the problem (a rejected value, too many attempts): then the reason follows your message.
 
-The body cell holds JSON (`entity`, `title`, `submit`, `fields`, plus `successMessage`, `errorMessage`, and `turnstileSiteKey` when they are set). In **Content** view:
+![Show all active — four fields, form title, success and failed messages](docs/screenshots/07-title-and-messages.png)
 
-![Canvas Content view — sf-form JSON block beside the plugin](docs/screenshots/04-insert-sf-form-block.png)
+### 7. Build and insert the form
 
-### 5. Authoring preview
+Place the cursor where the form should go and choose **Build form**. A **Ready to insert** summary appears with **Insert at cursor**. With content selected on the page, the buttons are **Replace selection** and **Insert after selection** instead.
 
-Switch to **Layout** view — the same block decorates into the Lead form while you edit, next to the picker that built it. In the editor the form is display-only: Turnstile is not loaded and **Submit** is disabled, with a note to preview or publish the page to try it.
+![Ready to insert — Lead: 4 fields (2 required), Insert at cursor](docs/screenshots/08-ready-to-insert.png)
 
-![Canvas Layout view — rendered Lead form beside the plugin](docs/screenshots/05-canvas-rendered-form.png)
+The plugin writes a DA authoring table whose first row is the block name `sf-form`. The body cell holds JSON (`entity`, `title`, `submit`, `fields`, plus `successMessage`, `errorMessage`, and `turnstileSiteKey` when they are set). In **Content** view:
 
-### 6. Published form
+![Canvas Content view — the sf-form block and its JSON definition](docs/screenshots/09-content-view.png)
 
-On the Edge Delivery preview / live site, visitors see the form in a two-column grid with required markers. It uses the site's design tokens and global button styles, so it follows the site theme.
+### 8. Check the form in Layout view
 
-![Published Lead form on aem.page, filled in](docs/screenshots/06-preview-lead-form.png)
+Switch to **Layout** view — the same block decorates into the Lead form while you edit. In the editor the form is display-only: Turnstile is not loaded and **Submit** is disabled, with a note to preview or publish the page to try it.
 
-### 7. Submit → Salesforce
+![Canvas Layout view — rendered Lead form with the editing note](docs/screenshots/10-layout-view.png)
 
-Submit posts JSON to App Builder `/submit`, which re-reads the published form definition and creates the record. On success the form clears and shows the created record id. If Salesforce rejects a value, the message names the affected fields by their form labels.
+To change a form already on the page, select its block. The plugin loads the entities if needed, highlights the form's entity, and restores its title, messages, and fields, ticked and in the same order as the form. Edit, **Build form** again, and choose **Replace selection**.
 
-![Form success — Created Lead id](docs/screenshots/07-submit-success.png)
+### 9. Preview and publish
 
-The Lead appears in Salesforce (e.g. Today’s Leads).
+Open **Send** and choose **Preview** or **Preview & Publish**, then **Update**. A form only submits from a previewed or published page on an origin in `ALLOWED_FORM_ORIGINS`.
 
-![Salesforce Today’s Leads with the new record](docs/screenshots/08-salesforce-lead-created.png)
+![Send menu — Preview and Preview & Publish](docs/screenshots/11-preview-and-publish.png)
+
+### 10. Published form
+
+On the Edge Delivery preview / live site, visitors see the form in a two-column grid with required markers. It uses the site's design tokens and global button styles, so it follows the site theme. The Turnstile check runs once the form is on screen, and **Submit** stays disabled until it passes.
+
+![Published Lead form on aem.page — Turnstile passed, Submit enabled](docs/screenshots/12-published-form.png)
+
+![Published Lead form filled in](docs/screenshots/13-form-filled.png)
+
+### 11. Submit → Salesforce
+
+Submit posts JSON to App Builder `/submit`, which re-reads the published form definition and creates the record. On success the form clears, the Turnstile widget is put away, and the success message is shown. If Salesforce rejects a value, the message names the affected fields by their form labels.
+
+![Form after submitting — "Submission successful"](docs/screenshots/14-submit-success.png)
+
+To confirm the submission, open **Leads → Today’s Leads** in Salesforce: the new Lead is listed with the name, company, and email entered in the form.
+
+![Salesforce Today’s Leads — John Doe, The Demo Company, jdoe@example.demo](docs/screenshots/15-salesforce-lead-created.png)
 
 ---
 
@@ -173,20 +205,22 @@ Do **not** duplicate `Access-Control-*` headers in action responses — Runtime�
 
 ### 3. Register the plugin in da.live
 
-1. Open `https://da.live/config#/{owner}/{repo}/`
-2. On the **library** sheet, add:
+1. Open **Config → Extensions → Plugins** for the site: `https://da.live/config/edit?tab=plugins#/{owner}/{repo}`
+2. **Add plugin**:
 
-   | title                    | path                                                            | ref |
+   | Title                    | Path                                                            | Ref |
    | ------------------------ | --------------------------------------------------------------- | --- |
    | Salesforce Entity Bridge | `/tools/salesforce-entity-bridge/salesforce-entity-bridge.html` |     |
 
    Local development:
 
-   | title                    | path                                                                                | ref   |
+   | Title                    | Path                                                                                | Ref   |
    | ------------------------ | ----------------------------------------------------------------------------------- | ----- |
    | Salesforce Entity Bridge | `http://localhost:3000/tools/salesforce-entity-bridge/salesforce-entity-bridge.html` | local |
 
-3. Save. Open **Panels → Extensions → Salesforce Entity Bridge** on a document.
+   **Open sheet** shows the same rows on the config's library sheet, where they can also be edited.
+
+3. Open **Panels → Extensions → Salesforce Entity Bridge** on a document (see [Walkthrough](#walkthrough)).
 
 ---
 
@@ -195,6 +229,8 @@ Do **not** duplicate `Access-Control-*` headers in action responses — Runtime�
 ### App Builder `.env` (secrets)
 
 Copy [`appbuilder/.env.example`](appbuilder/.env.example) to `appbuilder/.env`:
+
+![appbuilder/.env.example](docs/screenshots/env-example.png)
 
 | Variable | Notes |
 | --- | --- |
@@ -243,7 +279,7 @@ Saving Settings removes credential rows written by earlier versions (`sf.client-
 
 1. **Settings** → App Builder URL + IMS org ID (optionally Turnstile site key and Entities) → **Test connection** → **Save**
 2. **Load entities** → pick an sObject (e.g. Lead)
-3. Select fields / HTML types → order them → optional title → **Build form**
+3. Select fields / HTML types → order them → optional title, success and failed messages → **Build form**
 4. **Insert at cursor**, or **Replace selection** to update a form already on the page
 5. Preview / publish → visitors submit → Salesforce record created
 
