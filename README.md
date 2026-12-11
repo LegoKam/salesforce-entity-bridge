@@ -66,7 +66,7 @@ The body cell holds JSON (`entity`, `title`, `submit`, `fields`, and `turnstileS
 
 ### 5. Authoring preview
 
-Switch to **Layout** view — the same block decorates into the Lead form while you edit, next to the picker that built it.
+Switch to **Layout** view — the same block decorates into the Lead form while you edit, next to the picker that built it. In the editor the form is display-only: Turnstile is not loaded and **Submit** is disabled, with a note to preview or publish the page to try it.
 
 ![Canvas Layout view — rendered Lead form beside the plugin](docs/screenshots/05-canvas-rendered-form.png)
 

@@ -88,7 +88,9 @@ function imsOrgAllowed(params) {
 /** Compact, PII-free summary of an upstream error for logs. */
 function summarizeError(error) {
   const details = Array.isArray(error?.details) ? error.details : [];
-  const codes = [...new Set(details.map((d) => d?.errorCode).filter(Boolean))];
+  // Array bodies carry `errorCode`; OAuth failures carry a short `error` such as invalid_grant.
+  const oauth = typeof error?.details?.error === 'string' ? [error.details.error] : [];
+  const codes = [...new Set([...oauth, ...details.map((d) => d?.errorCode).filter(Boolean)])];
   const fields = [...new Set(details.flatMap((d) => (Array.isArray(d?.fields) ? d.fields : [])))];
   return `status=${error?.status || 500}${codes.length ? ` codes=${codes.join(',')}` : ''}${fields.length ? ` fields=${fields.join(',')}` : ''}`;
 }

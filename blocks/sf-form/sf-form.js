@@ -337,6 +337,20 @@ async function renderTurnstile(container, siteKey, onChange = () => {}) {
   };
 }
 
+/**
+ * True when the page is rendered inside an editor (the da.live canvas, the
+ * Universal Editor, a Sidekick preview frame) rather than visited directly.
+ * Editors show the page in a frame on a host Turnstile is not registered for,
+ * and a form cannot be submitted from there anyway.
+ */
+function isAuthoring() {
+  let framed = true; // a cross-origin parent throws: also a frame
+  try {
+    framed = window.self !== window.top;
+  } catch { /* keep true */ }
+  return framed || /(^|\.)da\.(live|page)$/.test(window.location.hostname);
+}
+
 function honeypot() {
   const wrap = document.createElement('div');
   wrap.className = 'sf-form-hp';
@@ -442,7 +456,10 @@ export default function decorate(block) {
   let captchaReady = null;
   let widget = null;
   let spent = false; // submitted successfully: the widget is put away until the form is used again
-  if (siteKey) {
+  if (siteKey && isAuthoring()) {
+    // Never load Turnstile while authoring: Submit stays disabled instead.
+    setStatus(status, 'info', 'Verification and submitting are turned off while editing. Preview or publish the page to try the form.');
+  } else if (siteKey) {
     widget = document.createElement('div');
     widget.className = 'sf-form-captcha';
     form.append(widget);
