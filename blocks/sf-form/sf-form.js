@@ -353,6 +353,18 @@ function isAuthoring() {
   return framed || /(^|\.)da\.(live|page)$/.test(window.location.hostname);
 }
 
+/** Resolves once `node` is displayed and scrolled into (or near) view. */
+function whenVisible(node) {
+  return new Promise((resolve) => {
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      resolve();
+    }, { rootMargin: '200px' });
+    observer.observe(node);
+  });
+}
+
 function honeypot() {
   const wrap = document.createElement('div');
   wrap.className = 'sf-form-hp';
@@ -473,21 +485,33 @@ export default function decorate(block) {
       widget.hidden = false;
       (await captchaReady)?.reset();
     });
-    captchaReady = renderTurnstile(widget, siteKey, (token, code) => {
+    // Turnstile retries a failed check by itself and often passes on the next
+    // try, so only a second failure in a row is reported to the visitor.
+    let failures = 0;
+    const onCheck = (token, code) => {
       verified = !!token;
       syncSubmit();
       if (code) {
+        failures += 1;
+        if (failures < 2) return;
         verifyMessage = true;
         setStatus(status, 'error', `${VERIFY_FAILED} (Cloudflare error ${code}). ${VERIFY_HELP}`);
-      } else if (token && verifyMessage) {
+      } else if (token) {
+        failures = 0;
+        if (!verifyMessage) return;
         verifyMessage = false;
         status.hidden = true;
       }
-    }).catch(() => {
-      verifyMessage = true;
-      setStatus(status, 'error', `The verification check did not load, so this form cannot be submitted. ${VERIFY_HELP}`);
-      return null;
-    });
+    };
+    // Start the check when the form is on screen, not while the page is still
+    // loading and the section is hidden: a check started then tends to fail.
+    captchaReady = whenVisible(widget)
+      .then(() => renderTurnstile(widget, siteKey, onCheck))
+      .catch(() => {
+        verifyMessage = true;
+        setStatus(status, 'error', `The verification check did not load, so this form cannot be submitted. ${VERIFY_HELP}`);
+        return null;
+      });
   }
   syncSubmit();
   form.append(actions, status);
