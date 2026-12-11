@@ -234,20 +234,51 @@ Copy [`appbuilder/.env.example`](appbuilder/.env.example) to `appbuilder/.env`:
 
 | Variable | Notes |
 | --- | --- |
-| `SALESFORCE_CONSUMER_KEY` / `SALESFORCE_CONSUMER_SECRET` | Connected App |
+| `SALESFORCE_CONSUMER_KEY` / `SALESFORCE_CONSUMER_SECRET` | From the [Salesforce Connected App](#salesforce-connected-app) |
 | `SALESFORCE_REFRESH_TOKEN` | From `/oauth-callback` |
 | `SALESFORCE_INSTANCE_URL` / `SALESFORCE_TOKEN_URL` | Your My Domain |
 | `SALESFORCE_AUTHORIZATION_URL` | Authorize endpoint used to get the refresh token |
 | `SALESFORCE_API_VERSION` | Default `v59.0` |
 | `SALESFORCE_OBJECT_NAME` | Optional. An sObject to list first in the picker, e.g. `Lead` |
 | `SALESFORCE_OAUTH_SCOPE` | `api refresh_token` |
-| `SALESFORCE_CALLBACK_URL` / `SALESFORCE_OAUTH_STATE` | Must match the Connected App |
+| `SALESFORCE_CALLBACK_URL` | Must match a **Callback URL** of the [Connected App](#salesforce-connected-app) |
+| `SALESFORCE_OAUTH_STATE` | A random value you choose; `/oauth-callback` rejects any other `state` |
 | `ALLOWED_IMS_ORG_IDS` | IMS orgs whose authors may call `/entities` and `/describe` |
 | `ALLOWED_FORM_ORIGINS` | e.g. `https://*--{repo}--{owner}.aem.page,https://*--{repo}--{owner}.aem.live` |
 | `SUBMIT_RATE_LIMIT` / `SUBMIT_RATE_WINDOW_SECONDS` | Default 5 per 60 seconds |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret. `/submit` requires a valid token and refuses to run without it |
 | `ALLOW_INSECURE_SUBMIT` | Dev only: `true` accepts submissions without Turnstile |
 | `ALLOWED_ENTITIES` | Optional server-side cap: comma-separated sObjects the integration may describe and create. Empty means no cap; the entity list comes from the plugin Settings |
+
+### Salesforce Connected App
+
+The consumer key, consumer secret, and callback URL all come from one Connected App in Salesforce **Setup**. Create it under **App Manager → New Connected App** if you do not have one.
+
+**Consumer key and secret**
+
+1. In **Setup**, open **App Manager**, find the Connected App, and choose **View** from its row menu.
+2. Under **API (Enable OAuth Settings)**, choose **Manage Consumer Details** and verify your identity when asked.
+3. Copy **Consumer Key** into `SALESFORCE_CONSUMER_KEY` and **Consumer Secret** into `SALESFORCE_CONSUMER_SECRET` in `appbuilder/.env`.
+
+![Manage Connected Apps — Consumer Details with the Consumer Key and Consumer Secret](docs/screenshots/sf-consumer-details.png)
+
+**Generate** and **Apply** under **Staged Consumer Details** rotate the key and secret. After applying, update `.env`, redeploy, and re-authorize to get a new refresh token.
+
+**Callback URL**
+
+1. In **App Manager**, choose **Edit** from the Connected App's row menu.
+2. Under **API (Enable OAuth Settings)**, tick **Enable OAuth Settings** and enter the App Builder OAuth callback in **Callback URL**, one URL per line:
+
+   ```
+   https://{namespace}.adobeio-static.net/api/v1/web/salesforce-entity-bridge/oauth-callback
+   https://{namespace}.adobeioruntime.net/api/v1/web/salesforce-entity-bridge/oauth-callback
+   ```
+
+3. **Save**. Salesforce can take up to 10 minutes to apply the change.
+
+![Manage Connected Apps — Enable OAuth Settings and the Callback URL](docs/screenshots/sf-callback-url.png)
+
+`SALESFORCE_CALLBACK_URL` in `.env` must be exactly one of the URLs listed here, or Salesforce rejects the authorization with `redirect_uri_mismatch`. The scopes are set on the same page; see [OAuth scope](#oauth-scope).
 
 ### Cloudflare Turnstile
 
